@@ -111,8 +111,8 @@ def pad_clear(image, geometry):
     return canvas
 
 
-def config_for(kind, geometry):
-    config = {"imageSize": "2K", "aspectRatio": geometry.ratio}
+def config_for(kind, geometry, size="2K"):
+    config = {"imageSize": size, "aspectRatio": geometry.ratio}
     if kind in TRANSPARENT:
         config["background"] = "TRANSPARENT"
     return {"responseModalities": ["TEXT", "IMAGE"], "imageConfig": config}
@@ -241,15 +241,16 @@ class Client:
                 raise NB3Error("Invalid inline image", finish=finish) from None
         return None, finish, finish or "NO_IMAGE"
 
-    def generate(self, kind, image, job, *, prompt=None, label=None):
+    def generate(self, kind, image, job, *, prompt=None, label=None, size="2K"):
         """`prompt` overrides PROMPTS[kind] for templated layers (pipeline/parts.py); `label` names the call in the log."""
         geometry = Geometry.for_size(image.size)
         data = png_bytes((pad_clear if kind in ("body", "part") else pad_image)(image, geometry))
-        config = config_for(kind, geometry)
+        config = config_for(kind, geometry, size)
         prompt = PROMPTS[kind] if prompt is None else prompt
         identity = [self.model, prompt, hashlib.sha256(data).hexdigest(), config]
         digest = hashlib.sha256(json.dumps(identity, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
         cached = self.cache / (digest + ".png")
+        self.last_raw = cached          # full-resolution provider output (before restore), for experiments
         started = time.monotonic()
 
         def record(attempt, result, *, hit=False, finish="", reason=""):

@@ -1,3 +1,5 @@
+import { loadSkeleton } from './skeleton.js';
+
 // Movable-part rigs: per-card motion presets + loading of the part layers produced by pipeline/parts.py.
 //
 // Each part is warped around a pivot (its joint) in the art window, in isotropic pixel space:
@@ -22,6 +24,7 @@ const WING = { wave: 'flap', hz: .42, lag: .9, pin: .14 };
 
 export const RIGS = {
   'blue-eyes-white-dragon': {                       // wing beat; both wings are cut by the window, so the tips bend
+    skeleton: 'layers/parts/skeleton.json',         // skinned-mesh wings (viewer/skeleton.js); ?skel=0 = rigid parts
     wing_l: { ...WING, pivot: [.43, .47], rot: -7, tip: -6, len: .55, scale: [-.05, 0], axis: -130, move: [0, -.006] },
     wing_r: { ...WING, pivot: [.62, .43], rot: 7, tip: 6, len: .45, scale: [-.05, 0], axis: -40, move: [0, -.006] },
   },
@@ -48,6 +51,7 @@ export const RIGS = {
 
 const DEG = Math.PI/180;
 const MAX_PARTS = 4;
+const SKELETON_OFF = new URLSearchParams(location.search).get('skel') === '0';
 
 function wave(kind, p) {
   if (kind === 'flap') return Math.sin(p + .55*Math.sin(p));          // fast downstroke, slow upstroke
@@ -105,7 +109,8 @@ function pack(items, imgs, cores) {
   return { color, core, rects };
 }
 
-// Returns null when the card has no usable rig; otherwise { body, color, core, parts, uniforms(t, anim) }.
+// Returns null when the card has no usable rig; otherwise { body, color, core, cores, parts, uniforms(t, anim), skel }.
+// skel (skeleton.json) is set for cards whose rig has a `skeleton` entry; holo.js then skins the parts as meshes.
 export async function loadRig(slug, base, card) {
   const motion = RIGS[slug], P = card.parts;
   if (!motion || !P || !P.body || !Array.isArray(P.items)) return null;
@@ -125,8 +130,22 @@ export async function loadRig(slug, base, card) {
       id: it.id, m, rect: atlas.rects[i],
       bbox: [x0/aw, y0/ah, x1/aw, y1/ah],
       pin: m.pins ?? cutEdges(imgs[i], it.bbox, aw, ah),
+      bboxPx: [x0, y0, x1, y1],
     };
   });
+  const skel = motion.skeleton && !SKELETON_OFF
+    ? await loadSkeleton(base + motion.skeleton).catch(err => { console.warn('skeleton disabled:', err); return null; })
+    : null;
+  let bodyTex = body;
+  if (skel && skel.static) {                        // part pixels outside the meshes stay on the body
+    const still = await loadImage(base + skel.static).catch(() => null);
+    if (still) {
+      bodyTex = document.createElement('canvas');
+      bodyTex.width = body.naturalWidth; bodyTex.height = body.naturalHeight;
+      const x = bodyTex.getContext('2d');
+      x.drawImage(body, 0, 0); x.drawImage(still, 0, 0);
+    }
+  }
   const asp = ah/aw;
 
   // Per-frame uniform values (flat arrays of vec4 per part).
@@ -152,5 +171,5 @@ export async function loadRig(slug, base, card) {
     }
     return { count: parts.length, asp, A, B, C, D, R, E };
   }
-  return { body, color: atlas.color, core: atlas.core, parts, uniforms };
+  return { body: bodyTex, color: atlas.color, core: atlas.core, cores, parts, uniforms, skel };
 }

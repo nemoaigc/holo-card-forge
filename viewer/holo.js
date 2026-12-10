@@ -5,7 +5,10 @@
 // Coordinates: p = card UV with y pointing down; textures are uploaded without flipping.
 // Rigged cards (viewer/rigs.js): the monster texture holds the body without its movable parts; each part is
 // warped around its joint and drawn twice — occluded fill behind the body, visible pixels (core) in front.
+// Skeleton rigs (viewer/skeleton.js, Blue-Eyes): the parts are skinned meshes drawn by a vertex-shader pass into
+// FRONT / BACK / AUX render targets over the art window; this pass samples them where it samples the body.
 import { loadRig } from './rigs.js';
+import { createSkeletonPass, bodyStructure, MARGIN as SKEL_MARGIN } from './skeleton.js';
 import { bgUniforms } from './bganim.js';
 import { sceneTexture, WINDOW3D } from './window3d.js';
 
@@ -37,6 +40,9 @@ uniform sampler2D uUi, uBg, uMon, uStr, uFx, uText, uDep, uPartTex, uPartCore, u
 uniform float uHasScene;
 uniform vec4 uWin, uWin2;   // window3d.js: far, near, wall, haze | steps(unused), shadow, frameShadow, -
 uniform float uParts, uArtAsp, uHasCore;
+uniform sampler2D uSkF, uSkB, uSkA;
+uniform float uSkel, uSkAux, uSkM, uSkBias;
+uniform vec2 uBodyOff;      // skeleton root bob (art UV), anchored like the breathing
 uniform vec4 uPA[4], uPB[4], uPC[4], uPD[4], uPR[4], uPE[4];
 uniform vec4 uArt, uPop, uTouch, uBgAnim, uBgA2, uBgA3, uBgA4;
 uniform vec2 uEye, uMonEye, uTextEye, uPx;
@@ -199,12 +205,20 @@ vec2 partSrc(vec2 m, vec4 PA, vec4 PB, vec4 PC, vec4 PD){
   return mix(m, src, w);
 }
 // Premultiplied monster colour at art UV a; sm = where to read the structure lines (follows the moving parts).
+vec2 skUV(vec2 m){ return (m + uSkM)/(1. + 2.*uSkM); }
 vec4 monster(vec2 a, out vec2 sm){
   vec2 m = monUV(a);
   sm = m;
-  vec4 body = texture2D(uMon, clamp(m, 0., 1.));
-  body.a *= inside01(m);
+  vec2 bm = m - uBodyOff*anchorW(a);
+  vec4 body = texture2D(uMon, clamp(bm, 0., 1.));
+  body.a *= inside01(bm);
   body.rgb *= body.a;
+  if (uSkel > .5) {
+    vec2 r = skUV(m);
+    float ok = inside01(r);
+    vec4 front = texture2D(uSkF, r)*ok, back = texture2D(uSkB, r)*ok;
+    return front + (body + back*(1. - body.a))*(1. - front.a);
+  }
   if (uParts < .5) return body;
   vec4 back = vec4(0.), front = vec4(0.);
   for (int i = 0; i < 4; i++) {
@@ -222,6 +236,12 @@ vec4 monster(vec2 a, out vec2 sm){
     sm = mix(sm, s, step(.5, c.a*k));
   }
   return front + (body + back*(1. - body.a))*(1. - front.a);
+}
+// Contour lines at monster UV x; on skeleton rigs uStr holds the body only and the wings' lines come from AUX.
+float strAt(vec2 x){
+  float s = texture2D(uStr, clamp(x - uBodyOff, 0., 1.)).r;
+  if (uSkAux > .5) { vec2 r = skUV(x); vec4 q = texture2D(uSkA, r)*inside01(r); s = s*(1. - q.g) + q.r; }
+  return s;
 }
 float artLum(vec2 a){
   vec2 sm;
@@ -282,12 +302,19 @@ void main(){
   float frameM = (uHasText > .5 ? clamp(fx.g + fx.r, 0., 1.) : fx.g)*(1. - inArt);
   float monA = mon.a;
 
+  // moving-wing shadows: coverage in AUX.b, blurred by sampling a coarse mip (sampled here, outside any branch)
+  vec2 so1 = a - vec2(.028, .036) + uEye*uWin.x*.45*uBgPar, so2 = a - vec2(.016, .022)*uDepth;
+  float wsh1 = 0., wsh2 = 0.;
+  if (uSkAux > .5) {
+    wsh1 = texture2D(uSkA, skUV(so1), uSkBias).b*inside01(skUV(so1));
+    wsh2 = texture2D(uSkA, skUV(so2), uSkBias).b*inside01(skUV(so2));
+  }
   if (uHasScene > .5) {
     vec2 e = uEye*uBgPar;
     if (inArt > 0.) {
       // the monster's soft shadow lies on the scene (mid depth: it slides with the background)
-      vec2 so = a - vec2(.028, .036) + uEye*uWin.x*.45*uBgPar;
-      bg *= 1. - uWin2.y*texture2D(uScene, clamp(so, 0., 1.)).g*inside01(so);
+      vec2 so = so1;
+      bg *= 1. - uWin2.y*max(texture2D(uScene, clamp(so, 0., 1.)).g*inside01(so), wsh1);
       // recessed window: inner walls appear on the side the scene slides away from; the lip shades the scene
       float W = uWin.z;
       float dl = a.x, dr = 1. - a.x, dt = a.y*uArtAsp, db = (1. - a.y)*uArtAsp;
@@ -303,8 +330,8 @@ void main(){
       bg = mix(bg, wallC*lit*(1.15 - .7*t), wall*smoothstep(0., .0025, min(min(dl, dr), min(dt, db)) + .0025));
     } else if (uDepth > 0.) {
       // a monster leaning out of the window casts its shadow on the frame
-      vec2 so = a - vec2(.016, .022)*uDepth;
-      float sh = texture2D(uScene, clamp(so, 0., 1.)).g*inside01(so);
+      vec2 so = so2;
+      float sh = max(texture2D(uScene, clamp(so, 0., 1.)).g*inside01(so), wsh2);
       ui.rgb *= 1. - uWin2.z*sh*clamp(uDepth/1.5, 0., 1.)*(1. - mon.a);
     }
   }
@@ -463,11 +490,11 @@ void main(){
 
   // ---------- contour glow ----------
   if (uGlow > 0.) {
-    float line = texture2D(uStr, clamp(m, 0., 1.)).r*monA;
+    float line = strAt(m)*monA;
     float halo = 0.;
     for (int i = 0; i < 8; i++) {
       float ang = float(i)*.7854;
-      halo += texture2D(uStr, clamp(m + vec2(cos(ang), sin(ang))*uPx*3.5/aSize, 0., 1.)).r;
+      halo += strAt(m + vec2(cos(ang), sin(ang))*uPx*3.5/aSize);
     }
     halo = halo/8.*monA;
     vec3 gc = is(6.) ? vec3(.8, .92, 1.) : (is(4.) || is(3.)) ? GOLD : spec*.8 + .35;
@@ -541,16 +568,34 @@ export async function createHolo(canvas, base, card) {
   ]);
   const touch = edgeTouch(imgs[2]);                 // anchoring follows the full monster silhouette
   const units = gl.getParameter(gl.MAX_TEXTURE_IMAGE_UNITS);
-  const scene = sceneTexture(sceneImgs[0], sceneImgs[1], imgs[6]);
-  if (rig) {
-    imgs[2] = rig.body;
+  let skel = null, skelAux = false;
+  if (rig && rig.skel && units >= 9) {
+    try {
+      skel = createSkeletonPass(gl, rig.skel, rig, imgs[3]);
+      gl.useProgram(prog);
+      imgs[3] = bodyStructure(imgs[3], rig.cores);
+      skelAux = units >= 10;
+      const rts = skelAux ? [0, 1, 2] : [0, 1];
+      rts.forEach(i => { samplers.push(['uSkF', 'uSkB', 'uSkA'][i]); imgs.push({ target: skel.targets[i] }); });
+    } catch (err) { console.warn('skeleton disabled:', err); skel = null; gl.useProgram(prog); }
+  }
+  if (rig) imgs[2] = rig.body;
+  if (rig && !skel) {
     samplers.push('uPartTex');
     imgs.push(rig.color);
     if (units >= 9) { samplers.push('uPartCore'); imgs.push(rig.core); }
   }
+  // the shadow matte comes from the body alone when the wings are skinned meshes (they cast their own shadow)
+  const scene = sceneTexture(sceneImgs[0], skel ? rig.body : sceneImgs[1], imgs[6]);
   const hasScene = imgs.length < units;
   if (hasScene) { samplers.push('uScene'); imgs.push(scene); }
-  imgs.forEach((img, i) => {
+  const texObjs = imgs.map((img, i) => {
+    if (img && img.target) {
+      gl.activeTexture(gl.TEXTURE0 + i);
+      gl.bindTexture(gl.TEXTURE_2D, img.target);
+      gl.uniform1i(gl.getUniformLocation(prog, samplers[i]), i);
+      return img.target;
+    }
     const t = gl.createTexture();
     gl.activeTexture(gl.TEXTURE0 + i);
     gl.bindTexture(gl.TEXTURE_2D, t);
@@ -562,6 +607,7 @@ export async function createHolo(canvas, base, card) {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
     gl.uniform1i(gl.getUniformLocation(prog, samplers[i]), i);
+    return t;
   });
 
   const U = n => gl.getUniformLocation(prog, n);
@@ -576,6 +622,10 @@ export async function createHolo(canvas, base, card) {
   gl.uniform1f(U('uHasDepth'), L.depth ? 1 : 0);
   gl.uniform1f(U('uHasCore'), rig && units >= 9 ? 1 : 0);
   gl.uniform1f(U('uParts'), 0);
+  gl.uniform1f(U('uSkel'), skel ? 1 : 0);
+  gl.uniform1f(U('uSkAux'), skelAux ? 1 : 0);
+  gl.uniform1f(U('uSkM'), SKEL_MARGIN);
+  gl.uniform2f(U('uBodyOff'), 0, 0);
   gl.uniform1f(U('uHasScene'), hasScene && sceneImgs[0] ? 1 : 0);
   gl.uniform4f(U('uWin'), WINDOW3D.far, WINDOW3D.near, WINDOW3D.wall, WINDOW3D.haze);
   gl.uniform4f(U('uWin2'), WINDOW3D.steps, WINDOW3D.shadow, WINDOW3D.frameShadow, 0);
@@ -596,9 +646,20 @@ export async function createHolo(canvas, base, card) {
   }
 
   return {
-    touch, hasText, rig: rig ? rig.parts.map(p => p.id) : [],
+    touch, hasText, rig: rig ? rig.parts.map(p => p.id) : [], skeleton: Boolean(skel),
     render(s) {
       resize();
+      if (skel) {                                   // mesh pass first, then restore the full-screen pass state
+        const M0 = skel.draw(s.time, s.anim, [canvas.width*aw/W, canvas.height*ah/H], skelAux);
+        gl.useProgram(prog);
+        gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+        gl.enableVertexAttribArray(loc);
+        gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+        texObjs.forEach((t, i) => { gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, t); });
+        gl.viewport(0, 0, canvas.width, canvas.height);
+        gl.uniform2f(U('uBodyOff'), ...skel.bodyOffset(M0));
+        gl.uniform1f(U('uSkBias'), Math.log2(Math.max(1, canvas.width*aw/W)/48) + 2.);
+      }
       gl.uniform2f(U('uEye'), s.eye[0], s.eye[1]);
       gl.uniform2f(U('uMonEye'), s.monEye[0], s.monEye[1]);
       gl.uniform2f(U('uTextEye'), s.textEye[0], s.textEye[1]);
@@ -615,7 +676,7 @@ export async function createHolo(canvas, base, card) {
       const bga = Array.isArray(s.bgAnim) ? [s.bgAnim, [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]] : bgUniforms(s.bgAnim);
       ['uBgAnim', 'uBgA2', 'uBgA3', 'uBgA4'].forEach((n, i) => gl.uniform4f(U(n), ...bga[i]));
       gl.uniform1f(U('uBgSpeed'), s.bgSpeed);
-      if (rig) setRig(s.time, s.anim);
+      if (rig && !skel) setRig(s.time, s.anim);
       gl.clearColor(0, 0, 0, 0);
       gl.clear(gl.COLOR_BUFFER_BIT);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
