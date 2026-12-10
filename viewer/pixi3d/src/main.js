@@ -1,0 +1,222 @@
+// PixiJS 3D experiment: Blue-Eyes as six lit, shadow-casting depth planes leaning out of a recessed art window.
+// ?finish=common|secret  ?seed=n  ?renderer=webgl|webgpu  ?spine=1 (local Spine data only)  ?capture=1  ?pose=rx,ry
+import { Container3D, DirectionalLight, Geometry3D, Material3D, Mesh3D, PlaneGeometry, View3D } from '@pixi/3d';
+import { BloomEffect } from '@pixi/3d/extras';
+import { Application, Assets, Texture } from 'pixi.js';
+import { foilBit, windowClipBit } from './holo.js';
+import { Motion } from './motion.js';
+import { buildPlane, CARD_W, makeSpace, PLANES, Skeleton, skin } from './rig.js';
+
+const Q = new URLSearchParams(location.search);
+const SLUG = Q.get('card') || 'blue-eyes-white-dragon';
+const JOB = `../../cards/jobs/${SLUG}/`;
+const DIR = `${JOB}layers/pixi3d/`;
+const CAPTURE = Q.has('capture');
+const D = .6;                                  // window recess depth (world units; card width = 2)
+const DEG = Math.PI / 180;
+
+const eyeBit = {
+  name: 'dragonEye',
+  bindings: { material: { eye: 'vec4<f32>', eyeColor: 'vec4<f32>' } },
+  gl: { fragment: { material: `{
+    float d = length((vUV - material.eye.xy) * vec2(1., material.eyeColor.w)) / material.eye.z;
+    emissive += material.eyeColor.rgb * material.eye.w * exp(-d * d * 2.);
+  }` } },
+  gpu: { fragment: { material: `{
+    let d = length((input.vUV - material.eye.xy) * vec2<f32>(1., material.eyeColor.w)) / material.eye.z;
+    emissive += material.eyeColor.rgb * material.eye.w * exp(-d * d * 2.);
+  }` } },
+};
+
+function pixels(url) {
+  return new Promise((ok, fail) => {
+    const img = new Image();
+    img.onload = () => {
+      const c = document.createElement('canvas');
+      c.width = img.width; c.height = img.height;
+      const g = c.getContext('2d', { willReadFrequently: true });
+      g.drawImage(img, 0, 0);
+      const d = g.getImageData(0, 0, img.width, img.height).data;
+      ok({ w: img.width, h: img.height, d });
+    };
+    img.onerror = () => fail(new Error('load ' + url));
+    img.src = url;
+  });
+}
+const channel = (px, k) => { const o = new Uint8Array(px.w * px.h); for (let i = 0; i < o.length; i++) o[i] = px.d[i * 4 + k]; return o; };
+
+async function main() {
+  const stage = document.getElementById('stage');
+  const meta = await fetch(DIR + 'layers.json').then(r => {
+    if (!r.ok) throw new Error('缺少分层：python3 pipeline/pixi3d_layers.py');
+    return r.json();
+  });
+  const space = makeSpace(meta);
+  const dpr = Number(Q.get('dpr')) || Math.min(2, devicePixelRatio || 1);
+  const app = new Application();
+  await app.init({
+    preference: Q.get('renderer') || 'webgpu', resizeTo: stage, antialias: true,
+    backgroundAlpha: 0, resolution: dpr, autoDensity: true, autoStart: !CAPTURE,
+  });
+  stage.appendChild(app.canvas);
+  document.body.dataset.renderer = app.renderer.name;
+
+  const bloom = new BloomEffect({ intensity: .7, radius: .55 });
+  const view = new View3D({
+    autoResize: true, shadowQuality: 'high', shadowFilter: 'pcf-high', passes: [bloom],
+    environment: { skyColor: 0xdfe6ff, groundColor: 0x2c2638, intensity: .95 },
+  });
+  app.stage.addChild(view);
+  const cam = view.camera;
+  cam.fov = 28;
+  cam.position.set(0, 0, 7.3);
+  cam.lookAt({ x: 0, y: 0, z: 0 });
+
+  const sun = new DirectionalLight({ color: 0xfff3e2, intensity: 2.7, castShadow: true, shadow: { bias: .002, normalBias: .02 } });
+  sun.position.set(-2.6, 3.4, 6);
+  sun.lookAt({ x: 0, y: 0, z: 0 });
+  const rim = new DirectionalLight({ color: 0x9fb8ff, intensity: 1.3 });
+  rim.position.set(5, 1.5, 1.2);
+  rim.lookAt({ x: 0, y: 0, z: 0 });
+  view.root.addChild(sun, rim);
+
+  const card = new Container3D();
+  view.root.addChild(card);
+  const tex = url => Assets.load(url);
+  const finishOn = (Q.get('finish') || 'secret') === 'secret';
+
+  // ---- card face (frame + text) with the art window cut out, recessed window box, background ----
+  const [faceT, fxT, bgT, bgNT] = await Promise.all(['face.png', '../fx.png', '../background.png', 'bg_n.png'].map(f => tex(DIR + f)));
+  const faceMat = new Material3D({ baseColorTexture: faceT, alphaMode: 'mask', roughness: .42, metallic: .35, extraBits: [foilBit] });
+  faceMat.textures.foilMask = fxT;
+  faceMat.data.foilMix = [1, 1, .35, space.H / CARD_W];
+  const face = new Mesh3D({ geometry: new PlaneGeometry({ width: CARD_W, height: space.H, flipV: true }), material: faceMat, castShadow: false });
+  card.addChild(face);
+
+  const [aL, aT, aW, aH] = space.artRect, cx = aL + aW / 2, cy = aT - aH / 2;
+  const wallMat = new Material3D({ baseColor: 0x2a2a36, roughness: .85, metallic: 0, extraBits: [windowClipBit] });
+  const wall = (w, h, pos, rot) => card.addChild(new Mesh3D({ geometry: new PlaneGeometry({ width: w, height: h }), material: wallMat, position: pos, rotation: rot, castShadow: false }));
+  wall(D, aH, { x: aL, y: cy, z: -D / 2 }, { x: 0, y: Math.PI / 2, z: 0 });
+  wall(D, aH, { x: aL + aW, y: cy, z: -D / 2 }, { x: 0, y: -Math.PI / 2, z: 0 });
+  wall(aW, D, { x: cx, y: aT, z: -D / 2 }, { x: Math.PI / 2, y: 0, z: 0 });
+  wall(aW, D, { x: cx, y: aT - aH, z: -D / 2 }, { x: -Math.PI / 2, y: 0, z: 0 });
+  const bgMat = new Material3D({ baseColorTexture: bgT, normalTexture: bgNT, roughness: .75, emissive: { texture: bgT, color: 0xffffff, strength: .5 }, extraBits: [foilBit, windowClipBit] });
+  bgMat.data.foilMix = [.34, .33, .33, aH / aW];
+  const bg = new Mesh3D({ geometry: new PlaneGeometry({ width: aW, height: aH, flipV: true }), material: bgMat, position: { x: cx, y: cy, z: -D }, castShadow: false });
+  card.addChild(bg);
+
+  // ---- the dragon: skinned depth planes ----
+  const skel = new Skeleton(space);
+  const motion = new Motion(skel, Number(Q.get('seed')) || (Math.random() * 1e9) | 0);
+  const planes = [];
+  for (const p of PLANES) {
+    const m = meta.planes.find(x => x.id === p.id);
+    const [img, nrm, px, dp] = await Promise.all([tex(`${DIR}${p.id}.png`), tex(`${DIR}${p.id}_n.png`), pixels(`${DIR}${p.id}.png`), pixels(`${DIR}${p.id}_d.png`)]);
+    const pl = buildPlane(p, m.box, channel(px, 3), channel(dp, 0), m.depth_mean, space, skel);
+    const geometry = new Geometry3D({ positions: Float32Array.from(pl.rest), normals: Float32Array.from(pl.nrm), uvs: pl.uvs, indices: pl.indices, dynamic: true, quantizeNormals: false });
+    const isNeck = p.id === 'neck';
+    const mat = new Material3D({
+      baseColorTexture: img, normalTexture: nrm, normalScale: 1, alphaMode: 'mask', alphaCutoff: .45, doubleSided: true,
+      roughness: p.rough, metallic: .15, emissive: { texture: img, color: 0xffffff, strength: .4 },
+      extraBits: isNeck ? [foilBit, windowClipBit, eyeBit] : [foilBit, windowClipBit],
+    });
+    mat.data.foilMix = [.34, .33, .33, 1];
+    if (isNeck && meta.eye) {
+      const [ex, ey, er] = meta.eye, [x0, y0, x1, y1] = m.box;
+      mat.data.eye = [(ex - x0) / (x1 - x0), (ey - y0) / (y1 - y0), er / (x1 - x0), 0];
+      mat.data.eyeColor = [1.6, .45, 1.8, (y1 - y0) / (x1 - x0)];
+    }
+    const mesh = new Mesh3D({ geometry, material: mat, castShadow: true, receiveShadow: true });
+    card.addChild(mesh);
+    planes.push({ p, pl, geometry, mat, mesh });
+  }
+  window.__verts = planes.reduce((n, x) => n + x.pl.count, 0);
+  const neckMat = planes.find(x => x.p.id === 'neck').mat;
+  const clipped = [wallMat, bgMat, ...planes.map(x => x.mat)];
+  const clipWin = [aL, aT, aL + aW, aT - aH];
+  const updateClip = () => {
+    // card rotation R = Rz·Ry·Rx (Euler XYZ); world → local is Rᵀ. Columns of R from the node's world matrix.
+    const m = card.getGlobalTransform ? card.getGlobalTransform() : card.worldTransform;
+    const e = m.elements ?? m.data ?? m;
+    const r0 = [e[0], e[1], e[2], 0], r1 = [e[4], e[5], e[6], 0], r2 = [e[8], e[9], e[10], 0];   // local axes in world = rows of Rᵀ
+    const c = cam.position, C = [r0[0] * c.x + r0[1] * c.y + r0[2] * c.z, r1[0] * c.x + r1[1] * c.y + r1[2] * c.z, r2[0] * c.x + r2[1] * c.y + r2[2] * c.z, 0];
+    for (const mt of clipped) { mt.data.clipR0 = r0; mt.data.clipR1 = r1; mt.data.clipR2 = r2; mt.data.clipCam = C; mt.data.clipWin = clipWin; }
+  };
+
+  const setFinish = on => {
+    faceMat.data.foil = on ? .75 : 0; bgMat.data.foil = on ? .55 : 0;
+    for (const x of planes) x.mat.data.foil = on ? .14 : 0;
+    document.querySelectorAll('[data-finish]').forEach(b => b.setAttribute('aria-pressed', String((b.dataset.finish === 'secret') === on)));
+  };
+  setFinish(finishOn);
+  document.querySelectorAll('[data-finish]').forEach(b => b.addEventListener('click', () => setFinish(b.dataset.finish === 'secret')));
+
+  // ---- optional Spine driver (local only, never shipped) ----
+  if (Q.get('spine') === '1') {
+    try {
+      const { createSpineDriver } = await import(new URL('../src/spine-driver.js', import.meta.url).href);
+      motion.spine = await createSpineDriver(JOB, SLUG, space, motion);
+      document.body.dataset.spine = '1';
+    } catch (e) { console.warn('Spine unavailable, own skeleton only:', e.message); document.body.dataset.spine = 'missing'; }
+  }
+
+  // ---- input: tilt follows the pointer, hover/click bursts out ----
+  const rot = { x: 0, y: 0, tx: 0, ty: 0 };
+  const pose = Q.get('pose')?.split(',').map(Number);
+  let lastInput = -1e9;
+  stage.addEventListener('pointermove', e => {
+    const r = stage.getBoundingClientRect();
+    const u = (e.clientX - r.left) / r.width * 2 - 1, v = (e.clientY - r.top) / r.height * 2 - 1;
+    rot.ty = u * 24; rot.tx = v * 16; lastInput = performance.now();
+    motion.pointer = [u, v];
+  });
+  stage.addEventListener('pointerleave', () => { motion.pointer = null; });
+  stage.addEventListener('pointerenter', e => { if (e.pointerType === 'mouse') motion.poke(); });
+  stage.addEventListener('click', () => motion.poke());
+
+  const prof = window.__prof = { ms: 0, verts: 0 };
+  const frame = (dt, now) => {
+    const t0 = performance.now();
+    if (!pose && !CAPTURE && now - lastInput > 2500) { rot.tx = Math.sin(now / 1500) * 8; rot.ty = Math.sin(now / 2100) * 18; }
+    const k = 1 - Math.exp(-dt * 7);
+    rot.x += (rot.tx - rot.x) * k; rot.y += (rot.ty - rot.y) * k;
+    card.rotation.set(rot.x * DEG, rot.y * DEG, 0);
+    motion.spine?.update(dt);
+    motion.step(dt);
+    skel.update();
+    for (const x of planes) {
+      skin(x.pl, x.geometry.positions, x.geometry.normals);
+      x.geometry.attributes.aPosition.buffer.update();
+      x.geometry.attributes.aNormal.buffer.update();
+    }
+    prof.ms += (performance.now() - t0 - prof.ms) * .05;
+    const eye = neckMat.data.eye;
+    if (eye) neckMat.data.eye = [eye[0], eye[1], eye[2], .4 + motion.glow * 3.2];
+    cam.position.set(motion.shake.x * .03, motion.shake.y * .03, 7.3);
+    updateClip();
+    // the sun drifts a little so the scales keep catching light even when the card is still
+    const st = motion.t;
+    sun.position.set(-2.6 + Math.sin(st * .23) * 1.2, 3.4 + Math.cos(st * .17) * .6, 6);
+    sun.lookAt({ x: 0, y: 0, z: 0 });
+  };
+  if (pose) { rot.x = rot.tx = pose[0]; rot.y = rot.ty = pose[1]; }
+
+  if (CAPTURE) {
+    window.cap = {
+      motion, rot,
+      step(dt, n = 1) { for (let i = 0; i < n; i++) frame(dt, 0); app.render(); },
+      setRot(x, y) { rot.x = rot.tx = x; rot.y = rot.ty = y; },
+      poke: () => motion.poke(), trigger: (n, A) => motion.trigger(n, A, 1),
+      auto(on) { motion.auto = on; },
+    };
+    frame(0, 0); app.render();
+    window.captureReady = true;
+  } else {
+    app.ticker.add(t => frame(Math.min(t.deltaMS, 50) / 1000, performance.now()));
+  }
+  // fps probe for perf runs
+  window.__fps = { frames: 0, t0: performance.now() };
+  app.ticker.add(() => { window.__fps.frames++; });
+}
+
+main().catch(e => { console.error(e); document.getElementById('err').textContent = e.message; window.captureError = e.message; });

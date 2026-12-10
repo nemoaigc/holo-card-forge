@@ -1,0 +1,15 @@
+# PixiJS 3D 实验 · 青眼白龙多层
+
+`@pixi/3d` 0.1.0 + `pixi.js` 8.23.0（MIT）。WebGPU 优先，WebGL2 兜底。
+
+```sh
+python3 pipeline/pixi3d_layers.py            # 分层 → cards/jobs/<slug>/layers/pixi3d/（不入库）
+cd viewer/pixi3d && npm ci && npm run build  # dist/ 已提交，改 src/ 后再构建
+python3 pipeline/serve.py --port 8796        # http://127.0.0.1:8796/viewer/pixi3d/
+```
+
+参数：`?finish=common|secret` `?seed=n` `?renderer=webgl|webgpu` `?pose=rx,ry` `?spine=1` `?capture=1`
+
+`?spine=1` 只在本机存在 `viewer/spine/` 运行时与 `cards/jobs/<slug>/spine/` 导出时生效，否则回退自写骨骼。
+
+评审渲染：`node viewer/pixi3d/tools/capture.mjs frames|side|perf`（需 playwright）。
