@@ -1,6 +1,7 @@
-import { createHolo, FINISHES } from './holo.js';
+import { createHolo, FINISHES, TEXT_MODES } from './holo.js';
+import { BG_ANIM } from './bganim.js';   // per-card background animation presets
 
-// Default finish per card (any card can switch to any finish in the panel).
+// Per-card presets (any card can switch finish / text effect in the panel).
 const DEFAULT_FINISH = {
   'dark-magician': 'ultimate',
   'blue-eyes-white-dragon': 'quarter',
@@ -16,8 +17,11 @@ const BACK = '../cards/source-hd/Back-JP.png';
 const MAX = 24;                       // max tilt in degrees
 const SIN_MAX = Math.sin(MAX*Math.PI/180);
 const $ = s => document.querySelector(s);
-// Debug hook for automated screenshots: ?pose=rotX,rotY,depth,flipped
-const POSE = new URLSearchParams(location.search).get('pose');
+// Debug hooks for screenshots: ?pose=rotX,rotY,depth,flipped&finish=<id>&text=<id>&t=<sec>&intro=<sec>
+const Q = new URLSearchParams(location.search);
+const POSE = Q.get('pose');
+const FIX_T = Q.has('t') ? +Q.get('t') : null;
+const FIX_INTRO = Q.has('intro') ? +Q.get('intro') : null;
 
 const gallery = $('#gallery'), detail = $('#detail'), stage = $('#stage'), card3d = $('#card3d');
 const canvas = $('#canvas'), statusEl = $('#status');
@@ -45,9 +49,20 @@ for (const c of index) {
 }
 
 // ---------- detail state ----------
-const S = { depth: 1.5, glow: .25, foil: .85, bgPar: 1, inspect: false, sway: true, finish: 0 };
+const S = {
+  depth: 1.5, glow: .25, foil: .85, bgPar: 1, textFloat: .6, wobble: .6,
+  inspect: false, sway: true, anim: true, finish: 0, textMode: 1,
+};
 
-const finishBox = $('#finishes');
+function chips(box, items, onPick) {
+  for (const it of items) {
+    const btn = document.createElement('button');
+    btn.type = 'button'; btn.role = 'radio'; btn.dataset.id = it.id; btn.textContent = it.label; btn.title = it.en;
+    btn.addEventListener('click', () => onPick(it.id));
+    box.append(btn);
+  }
+}
+const finishBox = $('#finishes'), textBox = $('#textModes');
 function setFinish(id) {
   const i = Math.max(0, FINISHES.findIndex(f => f.id === id));
   S.finish = i;
@@ -55,16 +70,33 @@ function setFinish(id) {
   $('#finishEn').textContent = FINISHES[i].en;
   $('#rarity').textContent = FINISHES[i].label;
 }
-for (const f of FINISHES) {
-  const btn = document.createElement('button');
-  btn.type = 'button'; btn.role = 'radio'; btn.dataset.id = f.id; btn.textContent = f.label; btn.title = f.en;
-  btn.addEventListener('click', () => setFinish(f.id));
-  finishBox.append(btn);
+function setTextMode(id, replay = true) {
+  const i = Math.max(0, TEXT_MODES.findIndex(f => f.id === id));
+  S.textMode = i;
+  for (const btn of textBox.children) btn.setAttribute('aria-checked', String(btn.dataset.id === TEXT_MODES[i].id));
+  $('#textEn').textContent = TEXT_MODES[i].en;
+  if (replay) startIntro(0);
 }
-const rot = { x: 0, y: 0 }, target = { x: 0, y: 0 };
-let flip = 0, flipTarget = 0, holo = null, raf = 0, lastInput = 0, gyro = null;
+chips(finishBox, FINISHES, setFinish);
+chips(textBox, TEXT_MODES, setTextMode);
 
-for (const id of ['depth', 'glow', 'foil', 'bgPar']) {
+const rot = { x: 0, y: 0 }, target = { x: 0, y: 0 };
+let flip = 0, flipTarget = 0, holo = null, raf = 0, lastInput = 0, gyro = null, introStart = 0, lastT = 0;
+let bgAnim = [0, .5, .5, .5];
+
+// Damped springs give the monster and the floating text inertia: they lag, overshoot and settle.
+const springs = { mon: { p: [0, 0], v: [0, 0] }, text: { p: [0, 0], v: [0, 0] } };
+function stepSpring(s, goal, k, zeta, dt) {
+  const c = 2*zeta*Math.sqrt(k);
+  for (let i = 0; i < 2; i++) {
+    const acc = k*(goal[i] - s.p[i]) - c*s.v[i];
+    s.v[i] += acc*dt; s.p[i] += s.v[i]*dt;
+  }
+  return s.p;
+}
+function startIntro(delay) { introStart = performance.now() + delay; }
+
+for (const id of ['depth', 'glow', 'foil', 'bgPar', 'textFloat', 'wobble']) {
   const el = $('#' + id), out = document.querySelector(`output[for="${id}"]`);
   const show = () => { S[id] = +el.value; out.value = (id === 'depth' && S[id] > 0 ? '+' : '') + S[id].toFixed(2); };
   el.addEventListener('input', show); show();
@@ -72,9 +104,14 @@ for (const id of ['depth', 'glow', 'foil', 'bgPar']) {
 const toggle = (id, key) => $('#' + id).addEventListener('click', e => {
   S[key] = !S[key]; e.currentTarget.setAttribute('aria-pressed', String(S[key]));
 });
-toggle('sway', 'sway'); toggle('inspect', 'inspect');
+toggle('sway', 'sway'); toggle('inspect', 'inspect'); toggle('anim', 'anim');
+$('#replay').addEventListener('click', () => startIntro(0));
 $('#recenter').addEventListener('click', () => { target.x = target.y = 0; if (gyro) gyro.base = null; lastInput = performance.now(); });
-$('#flip').addEventListener('click', () => { flipTarget += 180; });
+function doFlip() {
+  flipTarget += 180;
+  if (((flipTarget % 360) + 360) % 360 === 0) startIntro(380);   // text re-materialises when the front returns
+}
+$('#flip').addEventListener('click', doFlip);
 $('#close').addEventListener('click', () => { location.hash = ''; });
 
 // ---------- pointer: drag to tilt, tap to flip ----------
@@ -93,13 +130,13 @@ stage.addEventListener('pointermove', e => {
   target.x = clamp(drag.tx - dy*.18, -MAX, MAX);
 });
 stage.addEventListener('pointerup', () => {
-  if (drag && !drag.moved) flipTarget += 180;
+  if (drag && !drag.moved) doFlip();
   drag = null; lastInput = performance.now();
 });
 stage.addEventListener('keydown', e => {
   const k = { ArrowLeft: [0, -3], ArrowRight: [0, 3], ArrowUp: [3, 0], ArrowDown: [-3, 0] }[e.key];
   if (k) { target.x = clamp(target.x + k[0], -MAX, MAX); target.y = clamp(target.y + k[1], -MAX, MAX); lastInput = performance.now(); e.preventDefault(); }
-  if (e.key === 'Enter' || e.key === ' ') { flipTarget += 180; e.preventDefault(); }
+  if (e.key === 'Enter' || e.key === ' ') { doFlip(); e.preventDefault(); }
 });
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && !detail.hidden) location.hash = ''; });
 
@@ -135,6 +172,7 @@ $('#motion').addEventListener('click', async e => {
 // ---------- render loop ----------
 function frame(t) {
   raf = requestAnimationFrame(frame);
+  const dt = Math.min(1/30, Math.max(0, (t - (lastT || t))/1000)); lastT = t;
   const idle = t - lastInput > 2500 && !drag;
   let tx = target.x, ty = target.y;
   if (S.sway && idle && !gyro) { tx = Math.sin(t/1400)*9; ty = Math.sin(t/1900)*16; }
@@ -142,9 +180,16 @@ function frame(t) {
   card3d.style.transform = `rotateX(${rot.x}deg) rotateY(${rot.y + flip}deg)`;
   const rx = rot.x*Math.PI/180, ry = rot.y*Math.PI/180;
   const eye = [-Math.sin(ry)/SIN_MAX, Math.sin(rx)/SIN_MAX];
+  const w = S.wobble;
+  const monEye = FIX_T !== null ? eye : stepSpring(springs.mon, eye, 320 - 200*w, .95 - .45*w, dt);
+  const textEye = FIX_T !== null ? eye : stepSpring(springs.text, eye, 260 - 220*w, .9 - .65*w, dt);
+  const intro = FIX_INTRO ?? Math.max(-.01, (t - introStart)/1000);
   holo?.render({
-    eye, depth: S.depth, bgPar: S.bgPar, time: t/1000, finish: S.inspect ? 0 : S.finish,
+    eye, monEye, textEye, depth: S.depth, bgPar: S.bgPar,
+    time: FIX_T ?? t/1000, intro, anim: S.anim, rot: [rot.x, rot.y + flip],
+    finish: S.inspect ? 0 : S.finish, textMode: S.inspect ? 0 : S.textMode, textFloat: S.inspect ? 0 : S.textFloat,
     glow: S.inspect ? 0 : S.glow, foil: S.inspect ? 0 : S.foil,
+    bgAnim, bgSpeed: 1,
   });
 }
 
@@ -154,11 +199,14 @@ async function open(slug) {
   const card = await fetch(`${JOBS}${slug}/card.json`).then(r => r.json());
   gallery.hidden = true; document.querySelector('.top').hidden = true; detail.hidden = false;
   $('#nameZh').textContent = card.name_zh; $('#nameJa').textContent = card.name_ja;
-  setFinish(new URLSearchParams(location.search).get('finish') || DEFAULT_FINISH[slug] || 'common');
+  setFinish(Q.get('finish') || DEFAULT_FINISH[slug] || 'common');
+  setTextMode(Q.get('text') || 'grimoire', false);
+  bgAnim = BG_ANIM[slug] ?? [0, .5, .5, .5];
   document.title = `${card.name_zh} · 決闘者の卡册`;
   $('#back').src = BACK;
   card3d.style.aspectRatio = `${card.width} / ${card.height}`;
   target.x = target.y = rot.x = rot.y = 0; flip = flipTarget = 0; lastInput = performance.now();
+  springs.mon = { p: [0, 0], v: [0, 0] }; springs.text = { p: [0, 0], v: [0, 0] };
   if (POSE) {
     const [px, py, d, f] = POSE.split(',').map(Number);
     S.sway = false; target.x = rot.x = px; target.y = rot.y = py; lastInput = Infinity;
@@ -170,8 +218,10 @@ async function open(slug) {
   try {
     holo = await createHolo(canvas, `${JOBS}${slug}/`, card);
     statusEl.textContent = card.status === 'layered' ? '' : `图层状态：${card.status}`;
+    $('#textGroup').hidden = !holo.hasText;
   } catch (err) { statusEl.textContent = '渲染失败：' + err.message; console.error(err); }
-  cancelAnimationFrame(raf); raf = requestAnimationFrame(frame);
+  startIntro(250);
+  cancelAnimationFrame(raf); lastT = 0; raf = requestAnimationFrame(frame);
   stage.focus({ preventScroll: true });
 }
 function close() {
@@ -184,4 +234,3 @@ function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
 const route = () => location.hash.length > 1 ? open(decodeURIComponent(location.hash.slice(1))) : close();
 window.addEventListener('hashchange', route);
 route();
-

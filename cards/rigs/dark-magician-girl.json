@@ -1,0 +1,9 @@
+{
+  "subject": "a young blonde witch girl in a blue hat",
+  "remove": "the long blonde hair strands flowing out to the right side of the image and the golden spiral staff head at the lower left",
+  "reveal": "the shoulder, arm, dress and back",
+  "parts": [
+    {"id": "hair", "region": [[0.45, 0.3], [1, 0.3], [1, 0.78], [0.62, 0.78], [0.45, 0.6]]},
+    {"id": "staff", "region": [[0, 0.62], [0.3, 0.62], [0.3, 1], [0, 1]]}
+  ]
+}

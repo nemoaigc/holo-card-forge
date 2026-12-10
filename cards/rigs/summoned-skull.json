@@ -1,0 +1,82 @@
+{
+  "subject": "a skeletal demon",
+  "remove": "the horned skull head and the two dark blue wings behind the shoulders",
+  "reveal": "the neck, shoulders and chest",
+  "parts": [
+    {
+      "id": "head",
+      "region": [
+        [
+          0.14,
+          0.27
+        ],
+        [
+          0.2,
+          0.17
+        ],
+        [
+          0.3,
+          0.1
+        ],
+        [
+          0.4,
+          0.06
+        ],
+        [
+          0.42,
+          0
+        ],
+        [
+          0.6,
+          0
+        ],
+        [
+          0.62,
+          0.08
+        ],
+        [
+          0.7,
+          0.12
+        ],
+        [
+          0.77,
+          0.2
+        ],
+        [
+          0.77,
+          0.27
+        ],
+        [
+          0.66,
+          0.3
+        ],
+        [
+          0.62,
+          0.42
+        ],
+        [
+          0.42,
+          0.42
+        ],
+        [
+          0.38,
+          0.3
+        ],
+        [
+          0.2,
+          0.31
+        ]
+      ],
+      "keep_colors": [
+        [
+          [
+            2,
+            12,
+            92
+          ],
+          55
+        ]
+      ]
+    }
+  ]
+}

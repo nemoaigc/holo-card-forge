@@ -1,0 +1,10 @@
+{
+  "subject": "a black dragon with red markings",
+  "remove": "both wings (wing bones and membranes) and the long segmented tail",
+  "reveal": "the body, neck, head, arms and legs",
+  "parts": [
+    {"id": "wing_l", "region": [[0, 0], [0.42, 0], [0.36, 0.3], [0.3, 0.45], [0.22, 0.58], [0, 0.58]]},
+    {"id": "wing_r", "region": [[0.55, 0], [1, 0], [1, 0.58], [0.62, 0.5], [0.55, 0.35]]},
+    {"id": "tail", "region": [[0.55, 0.5], [1, 0.58], [1, 1], [0.55, 1]]}
+  ]
+}

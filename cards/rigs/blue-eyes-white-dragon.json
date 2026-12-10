@@ -1,0 +1,36 @@
+{
+  "subject": "a white dragon",
+  "remove": "both wings (wing bones and membranes)",
+  "reveal": "the body, neck, head, arms, legs and tail",
+  "parts": [
+    {"id": "wing_l", "region": [[0, 0], [0.5, 0], [0.5, 0.42], [0.42, 0.58], [0.3, 0.68], [0, 0.68]]},
+    {"id": "wing_r", "region": [[0.5, 0], [1, 0], [1, 0.65], [0.6, 0.65], [0.5, 0.42]]}
+  ],
+  "skeleton": {
+    "cycle": 1.5,
+    "curves": {
+      "flap": [[0.0, -0.8, "inout"], [0.12, -1.0, "in"], [0.3, 0.55, "out"], [0.36, 1.08, "inout"], [0.47, 0.9, "inout"], [1.0, -0.8, "inout"]]
+    },
+    "root": {"bob": [0, -0.007], "curve": "flap", "lag": 0.04},
+    "parts": {
+      "wing_l": {
+        "pin": 0.13,
+        "bones": [
+          {"id": "l_arm", "head": [0.375, 0.47], "tail": [0.285, 0.225], "rot": -8, "lag": 0.0, "scale": -0.04},
+          {"id": "l_up", "parent": "l_arm", "head": [0.285, 0.225], "tail": [0.06, 0.1], "rot": -6, "lag": 0.07, "scale": -0.05},
+          {"id": "l_mid", "parent": "l_arm", "head": [0.285, 0.225], "tail": [0.04, 0.44], "rot": -7, "lag": 0.1, "scale": -0.04},
+          {"id": "l_low", "parent": "l_arm", "head": [0.285, 0.225], "tail": [0.21, 0.56], "rot": -5, "lag": 0.13, "scale": -0.03}
+        ]
+      },
+      "wing_r": {
+        "pin": 0.1,
+        "bones": [
+          {"id": "r_arm", "head": [0.64, 0.45], "tail": [0.845, 0.13], "rot": 8, "lag": 0.0, "scale": -0.04},
+          {"id": "r_up", "parent": "r_arm", "head": [0.845, 0.13], "tail": [0.99, 0.07], "rot": 6, "lag": 0.07, "scale": -0.05},
+          {"id": "r_mid", "parent": "r_arm", "head": [0.845, 0.13], "tail": [0.94, 0.38], "rot": 8, "lag": 0.1, "scale": -0.04},
+          {"id": "r_low", "parent": "r_arm", "head": [0.80, 0.2], "tail": [0.79, 0.46], "rot": 6, "lag": 0.13, "scale": -0.03}
+        ]
+      }
+    }
+  }
+}

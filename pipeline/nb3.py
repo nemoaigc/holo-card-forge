@@ -24,6 +24,7 @@ from pipeline.prompts import PROMPTS
 
 BASE = "https://generativelanguage.googleapis.com/v1beta/models"
 DEFAULT_MODEL = "gemini-nano-banana-3"
+TRANSPARENT = ("monster", "body", "part")  # Layers requested with native alpha.
 RATIOS = ((1, 1), (3, 4), (4, 3), (2, 3), (3, 2), (4, 5), (5, 4))
 
 
@@ -102,9 +103,17 @@ def pad_image(image, geometry):
     return image
 
 
-def config_for(kind, geometry):
-    config = {"imageSize": "2K", "aspectRatio": geometry.ratio}
-    if kind == "monster":
+def pad_clear(image, geometry):
+    """Transparent padding for cutouts: mirroring would duplicate limbs that touch the canvas edge."""
+    l, t, _, _ = geometry.padding
+    canvas = Image.new("RGBA", geometry.padded_size, (0, 0, 0, 0))
+    canvas.paste(image.convert("RGBA"), (l, t))
+    return canvas
+
+
+def config_for(kind, geometry, size="2K"):
+    config = {"imageSize": size, "aspectRatio": geometry.ratio}
+    if kind in TRANSPARENT:
         config["background"] = "TRANSPARENT"
     return {"responseModalities": ["TEXT", "IMAGE"], "imageConfig": config}
 
@@ -147,14 +156,14 @@ class Client:
     def scrub(self, text):
         return text.replace(self._key, "[REDACTED]") if self._key else text
 
-    def exchange(self, url, body=None):
+    def exchange(self, url, body=None, timeout=180):
         if not self._key:
             raise NB3Error("GEMINI_API_KEY is missing")
         req = request.Request(url, data=body, headers={"Content-Type": "application/json"})
         # urllib must not forward credentials on redirects.
         req.add_unredirected_header("x-goog-api-key", self._key)
         try:
-            with request.urlopen(req, timeout=180) as response:
+            with request.urlopen(req, timeout=timeout) as response:
                 return json.load(response)
         except error.HTTPError as exc:
             code = exc.code
@@ -232,18 +241,20 @@ class Client:
                 raise NB3Error("Invalid inline image", finish=finish) from None
         return None, finish, finish or "NO_IMAGE"
 
-    def generate(self, kind, image, job):
+    def generate(self, kind, image, job, *, prompt=None, label=None, size="2K"):
+        """`prompt` overrides PROMPTS[kind] for templated layers (pipeline/parts.py); `label` names the call in the log."""
         geometry = Geometry.for_size(image.size)
-        data = png_bytes(pad_image(image, geometry))
-        config = config_for(kind, geometry)
-        prompt = PROMPTS[kind]
+        data = png_bytes((pad_clear if kind in ("body", "part") else pad_image)(image, geometry))
+        config = config_for(kind, geometry, size)
+        prompt = PROMPTS[kind] if prompt is None else prompt
         identity = [self.model, prompt, hashlib.sha256(data).hexdigest(), config]
         digest = hashlib.sha256(json.dumps(identity, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
         cached = self.cache / (digest + ".png")
+        self.last_raw = cached          # full-resolution provider output (before restore), for experiments
         started = time.monotonic()
 
         def record(attempt, result, *, hit=False, finish="", reason=""):
-            event = {"timestamp": time.time(), "layer": kind, "model": self.model, "request_hash": digest,
+            event = {"timestamp": time.time(), "layer": label or kind, "model": self.model, "request_hash": digest,
                      "elapsed_ms": round((time.monotonic() - started) * 1000), "attempt": attempt,
                      "cache_hit": hit, "result": result, "finishReason": finish, "reason": reason}
             with lock(job / ".calls.lock"), (job / "calls.jsonl").open("a", encoding="utf-8") as log:
