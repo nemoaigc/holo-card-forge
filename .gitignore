@@ -17,3 +17,6 @@ pipeline/tests/test_spine_export.py
 viewer/spine/
 viewer/spine-preview.html
 cards/spine/
+# 首屏稿 v3：素材含卡面、截图，不入库
+design/mock-v3/assets/
+design/mock-v3/shots/
