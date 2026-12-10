@@ -1,17 +1,26 @@
 // YGO 2.5D holo card renderer (WebGL1).
-// Layers: background (inside art window) → ui (frame/text) → monster (parallax, may pop out) →
-// rarity finish (masks from layers/fx.png: R name lettering, G frame, B text boxes) → contour glow → glare.
+// Layers: background (art window, animated) → clean frame → monster (depth parallax, breathing, sway,
+// spring inertia, may pop out) → rarity finish → floating text layer (shadow, spring wobble, intro effects)
+// → particles / light rays → contour glow → glare.
 // Coordinates: p = card UV with y pointing down; textures are uploaded without flipping.
 
 export const FINISHES = [
-  { id: 'common',   label: '普通',        en: 'Common' },
-  { id: 'ultra',    label: '金字 UR',     en: 'Ultra Rare' },
-  { id: 'secret',   label: '秘闪',        en: 'Secret Rare' },
-  { id: 'ultimate', label: '浮雕',        en: 'Ultimate Rare' },
-  { id: 'gold',     label: '全金',        en: 'Premium Gold' },
-  { id: 'starlight',label: '星光',        en: 'Starlight Rare' },
-  { id: 'ghost',    label: '幽灵',        en: 'Ghost Rare' },
-  { id: 'quarter',  label: '25 周年碎钻', en: 'Quarter Century' },
+  { id: 'common',    label: '普通',        en: 'Common' },
+  { id: 'ultra',     label: '金字 UR',     en: 'Ultra Rare' },
+  { id: 'secret',    label: '秘闪',        en: 'Secret Rare' },
+  { id: 'ultimate',  label: '浮雕',        en: 'Ultimate Rare' },
+  { id: 'gold',      label: '全金',        en: 'Premium Gold' },
+  { id: 'starlight', label: '星光',        en: 'Starlight Rare' },
+  { id: 'ghost',     label: '幽灵',        en: 'Ghost Rare' },
+  { id: 'quarter',   label: '25 周年碎钻', en: 'Quarter Century' },
+];
+
+export const TEXT_MODES = [
+  { id: 'float',    label: '浮起',     en: 'Float' },
+  { id: 'grimoire', label: '魔法书',   en: 'Grimoire' },
+  { id: 'rune',     label: '符文燃烧', en: 'Rune Burn' },
+  { id: 'levitate', label: '悬浮咒文', en: 'Levitate' },
+  { id: 'radiance', label: '光芒迸发', en: 'Radiance' },
 ];
 
 const VERT = `attribute vec2 pos; varying vec2 vP;
@@ -19,10 +28,11 @@ void main(){ vP = vec2(pos.x*.5+.5, .5-pos.y*.5); gl_Position = vec4(pos,0.,1.);
 
 const FRAG = `precision highp float;
 varying vec2 vP;
-uniform sampler2D uUi, uBg, uMon, uStr, uFx;
-uniform vec4 uArt, uPop, uTouch;
-uniform vec2 uEye, uPx;
+uniform sampler2D uUi, uBg, uMon, uStr, uFx, uText, uDep;
+uniform vec4 uArt, uPop, uTouch, uBgAnim;
+uniform vec2 uEye, uMonEye, uTextEye, uPx;
 uniform float uAspect, uDepth, uGlow, uFoil, uBgPar, uFinish, uTime, uRadius;
+uniform float uIntro, uTextMode, uTextFloat, uAnim, uHasText, uHasDepth, uBgSpeed;
 
 const vec3 LUMA = vec3(.299, .587, .114);
 const vec3 GOLD = vec3(1., .76, .33);
@@ -30,6 +40,11 @@ const vec3 SILVER = vec3(.86, .89, .95);
 
 vec3 spectrum(float t){ return .5 + .5*cos(6.28318*(t + vec3(0., .33, .67))); }
 float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7)))*43758.5453); }
+float vnoise(vec2 x){
+  vec2 i = floor(x), f = fract(x); f = f*f*(3. - 2.*f);
+  return mix(mix(hash(i), hash(i + vec2(1., 0.)), f.x), mix(hash(i + vec2(0., 1.)), hash(i + vec2(1., 1.)), f.x), f.y);
+}
+vec2 rot(vec2 v, float a){ float c = cos(a), s = sin(a); return vec2(c*v.x - s*v.y, s*v.x + c*v.y); }
 float inside01(vec2 a){ return step(0.,a.x)*step(a.x,1.)*step(0.,a.y)*step(a.y,1.); }
 float rectMask(vec2 p, vec4 r, float f){
   vec2 lo = smoothstep(r.xy - f, r.xy, p), hi = 1. - smoothstep(r.zw, r.zw + f, p);
@@ -41,9 +56,30 @@ float roundedCard(vec2 p){
   return 1. - smoothstep(-uPx.x, uPx.x, d);
 }
 bool is(float id){ return abs(uFinish - id) < .5; }
+bool mode(float id){ return abs(uTextMode - id) < .5; }
 
-// Shared parallax mapping so relief/finishes can resample the art consistently.
-vec2 bgUV(vec2 a){ float zoom = 1.05 + .15*uBgPar; return (a - .5)/zoom + .5 - uEye*.075*uBgPar; }
+// ---------- background: deep plane + per-card animation ----------
+vec2 bgUV(vec2 a){
+  float zoom = 1.05 + .15*uBgPar;
+  vec2 b = (a - .5)/zoom + .5 - uEye*.075*uBgPar;
+  if (uAnim > .5) {
+    float t = uTime*uBgSpeed;
+    vec2 c = uBgAnim.yz; float R = uBgAnim.w;
+    if (abs(uBgAnim.x - 1.) < .5) {            // spin: magic circle turns inside its ring
+      vec2 q = b - c;
+      float k = 1. - smoothstep(R*.93, R, length(q));
+      b = c + rot(q, t*.12*k);
+    } else if (abs(uBgAnim.x - 2.) < .5) {     // flow: nebula / smoke churn
+      b += vec2(sin(b.y*7. + t*.9) + .5*sin(b.y*13. - t*.6), cos(b.x*6. + t*.7) + .5*cos(b.x*11. + t*.5))*.0045;
+    } else if (abs(uBgAnim.x - 3.) < .5) {     // pulse: energy ripples from the centre
+      vec2 q = b - c; float r = length(q) + 1e-5;
+      b += q/r*sin(r*28. - t*2.4)*.004*(1. - smoothstep(0., R, r));
+    }
+  }
+  return b;
+}
+
+// ---------- monster: anchored parallax, breathing, sway, depth ----------
 float anchorW(vec2 a){
   float w = 1.;
   w *= 1. - uTouch.x*(1. - smoothstep(0., .5, a.x));
@@ -52,23 +88,62 @@ float anchorW(vec2 a){
   w *= 1. - uTouch.w*smoothstep(.5, 1., a.y);
   return w;
 }
-vec2 monUV(vec2 a){ return a + uEye*.022*uDepth*anchorW(a); }
+vec2 monUV(vec2 a){
+  float w = anchorW(a);
+  vec2 m = a + uMonEye*.022*uDepth*w;
+  float d0 = uHasDepth > .5 ? texture2D(uDep, clamp(a, 0., 1.)).r : .6;
+  if (uAnim > .5) {
+    vec2 cen = vec2(.5, .55);
+    float br = sin(uTime*1.6)*.007;
+    m -= (a - cen)*br*w*(.35 + .65*d0);                          // near parts swell more
+    float ext = smoothstep(.18, .62, length((a - cen)*vec2(1., .9)));
+    vec2 sw = vec2(sin(uTime*1.3 + a.y*6.5) + .5*sin(uTime*2.1 + a.y*13.), cos(uTime*1.1 + a.x*5.5))*.0045;
+    m += sw*ext*w*(1. - .5*d0);                                  // capes, wing tips, hair sway
+  }
+  if (uHasDepth > .5) {                                          // volumetric parallax
+    vec2 base = m;
+    for (int i = 0; i < 3; i++) {
+      float d = texture2D(uDep, clamp(m, 0., 1.)).r;
+      m = base + uMonEye*.032*(d - .45)*w;
+    }
+  }
+  return m;
+}
 float artLum(vec2 a){
   vec4 m = texture2D(uMon, clamp(monUV(a), 0., 1.));
   vec3 b = texture2D(uBg, clamp(bgUV(a), 0., 1.)).rgb;
   return dot(mix(b, m.rgb, m.a), LUMA);
 }
 
-// Metallic foil: keeps the printed tone, tints it, and adds a moving specular streak.
+// ---------- foil helpers ----------
 vec3 metal(vec3 base, vec3 tint, float streak, float lift){
   float l = dot(base, LUMA);
   return tint*(lift + (1. - lift)*l*1.35) + vec3(1., .97, .88)*streak;
 }
-// Foil-stamped lettering: banded metal whose bands slide with the view, so strokes read as shiny metal
-// and stay distinct from a plate of similar colour.
 vec3 foilLetters(vec2 p, vec3 tint, float streak){
   float s = .5 + .5*sin((p.x*1.2 + p.y*5.)*22. + uEye.x*7. + uEye.y*4.);
   return tint*(.12 + .95*s*s) + vec3(1., .97, .9)*streak*.9;
+}
+vec3 letterFinish(vec3 c, vec2 q, float nm, float streak, vec3 spec){
+  if (nm <= 0.) return c;
+  vec3 r = c;
+  if (is(1.) || is(3.)) r = foilLetters(q, GOLD, streak);
+  else if (is(2.) || is(5.) || is(7.)) r = foilLetters(q, mix(SILVER, spec, .6), streak);
+  else if (is(6.)) r = foilLetters(q, SILVER, streak);
+  else if (is(4.)) r = GOLD*.16;
+  return mix(c, r, nm*uFoil);
+}
+
+// ---------- text intro ----------
+float front(){ return -.06 + uIntro*1.05; }                      // grimoire reveal line (card UV y)
+float revealQ(vec2 p){ return clamp((front() - p.y)/.12, 0., 1.); }
+float dust(vec2 p, float t, float dens, float speed, float size){
+  vec2 g = p*vec2(60., 60.*uAspect); g.y += t*speed;
+  vec2 id = floor(g), f = fract(g) - .5;
+  float h = hash(id);
+  if (h < 1. - dens) return 0.;
+  vec2 o = vec2(hash(id + 1.7) - .5, hash(id + 3.1) - .5)*.5;
+  return smoothstep(size, 0., length(f - o))*(.55 + .45*sin(t*5. + h*40.));
 }
 
 void main(){
@@ -88,16 +163,17 @@ void main(){
   mon.a *= allowed;
   vec4 ui = texture2D(uUi, p);
   vec3 fx = texture2D(uFx, p).rgb;
-  float nameM = fx.r, frameM = fx.g*(1. - inArt), boxM = fx.b*(1. - inArt);
+  float nameM = fx.r, boxM = fx.b*(1. - inArt);
+  float frameM = (uHasText > .5 ? clamp(fx.g + fx.r, 0., 1.) : fx.g)*(1. - inArt);
   float monA = mon.a;
 
   vec3 col = mix(ui.rgb, bg, inArt*(1. - ui.a));
   col = mix(col, mon.rgb, mon.a);
-  float art = max(inArt, monA);              // pixels that show artwork
+  float art = max(inArt, monA);
 
-  // Light model shared by all finishes.
   float phase = dot(p, vec2(.9, .55))*1.6 + uEye.x*1.8 + uEye.y*1.1;
   float band = pow(max(0., 1. - abs(fract(phase) - .5)*2.), 3.);
+  float wide = pow(max(0., 1. - abs(fract(phase) - .5)*2.), 1.6);
   vec3 spec = spectrum(phase*1.7);
   float sweepPos = dot(p - .5, normalize(vec2(1., .55))) + (uEye.x*.55 + uEye.y*.35);
   float streak = pow(max(0., 1. - abs(sweepPos)*3.2), 5.);
@@ -106,75 +182,142 @@ void main(){
   vec2 cellUV = p*vec2(150., 150.*uAspect);
   vec2 cell = floor(cellUV);
 
-  // ---------- rarity finishes ----------
-  float wide = pow(max(0., 1. - abs(fract(phase) - .5)*2.), 1.6);   // broader holo band
-  if (is(1.)) {                     // Ultra Rare: gold lettering + rainbow holo art
-    col = mix(col, foilLetters(p, GOLD, streak), nameM*F);
+  // ---------- rarity finishes (art + frame; lettering is handled with the text layer) ----------
+  if (is(1.)) {
     vec3 holo = spectrum(phase*1.7 + lum*.6);
     col = mix(col, col*(.55 + holo*.9) + holo*.12, wide*.75*F*art);
-  } else if (is(2.)) {              // Secret Rare: rainbow-silver lettering + diagonal fine-line holo
-    col = mix(col, foilLetters(p, mix(SILVER, spec, .6), streak), nameM*F);
+  } else if (is(2.)) {
     float l1 = .5 + .5*sin(dot(p, normalize(vec2(1., -1.)))*260.);
     float l2 = .5 + .5*sin(dot(p, normalize(vec2(1., 1.)))*260.);
     float pat = pow(max(l1, l2), 3.);
     vec3 rb = spectrum(phase*2.3 + p.y*1.5);
     col = mix(col, col*(.5 + rb*.8) + rb*.18, pat*(.3 + .7*wide)*.85*F*art);
     col += spec*band*.12*F*frameM;
-  } else if (is(3.)) {              // Ultimate Rare: embossed relief, muted holo, gold lettering
+  } else if (is(3.)) {
     vec2 d = uPx/aSize*3.;
     float hx = artLum(a + vec2(d.x, 0.)) - artLum(a - vec2(d.x, 0.));
     float hy = artLum(a + vec2(0., d.y)) - artLum(a - vec2(0., d.y));
     vec2 L = normalize(vec2(-uEye.x, -uEye.y) + vec2(.35, -.55));
     float relief = clamp((hx*L.x + hy*L.y)*7., -1., 1.);
-    vec3 muted = mix(col, vec3(lum)*vec3(1.05, .97, .84), .5);
-    col = mix(col, muted*(1. + relief*.9) + vec3(max(relief, 0.))*.45*(.4 + .6*band), art*F);
-    // Frame relief from the printed frame itself.
+    // Strong relief on faces reads as a grimace: keep the monster's emboss gentle, the scenery bold.
+    float rk = mix(.9, .35, monA), hk = mix(.45, .12, monA);
+    vec3 muted = mix(col, vec3(lum)*vec3(1.05, .97, .84), mix(.5, .2, monA));
+    col = mix(col, muted*(1. + relief*rk) + vec3(max(relief, 0.))*hk*(.4 + .6*band), art*F);
     float fx1 = dot(texture2D(uUi, p + vec2(uPx.x*2.5, 0.)).rgb - texture2D(uUi, p - vec2(uPx.x*2.5, 0.)).rgb, LUMA);
     float fy1 = dot(texture2D(uUi, p + vec2(0., uPx.y*2.5)).rgb - texture2D(uUi, p - vec2(0., uPx.y*2.5)).rgb, LUMA);
     col *= 1. + clamp((fx1*L.x + fy1*L.y)*6., -.6, .6)*frameM*F;
-    col = mix(col, foilLetters(p, GOLD, streak), nameM*F);
-  } else if (is(4.)) {              // Premium Gold: gold frame + bright gold lettering + gold dust in art
-    // Brushed gold: printed tone drives depth, fine horizontal grain and a broad moving sheen.
+  } else if (is(4.)) {
     float grain = .85 + .15*hash(vec2(floor(p.y*900.), floor(p.x*12.)));
     float sheen = .55 + .6*pow(max(0., 1. - abs(sweepPos*1.4)), 2.);
     vec3 goldFrame = GOLD*(.18 + 1.05*pow(lum, 1.15))*grain*sheen + vec3(1., .95, .8)*streak*.5;
     col = mix(col, goldFrame, frameM*.92*F);
-    // Engraved lettering: deep gold with a bright lower edge, readable on the gold plate.
-    float below = texture2D(uFx, p - vec2(0., uPx.y*2.5)).r;
-    vec3 engraved = GOLD*.16 + GOLD*max(0., below - nameM)*1.4;
-    col = mix(col, engraved, nameM*F);
-    float dust = step(.975, hash(cell))*pow(max(0., sin(hash(cell + 3.)*6.28 + uEye.x*4. + uEye.y*3.)), 6.);
-    col += GOLD*dust*1.2*F*art;
-    col += GOLD*band*.1*F*art;
-  } else if (is(5.)) {              // Starlight Rare: parallel rainbow light-lines over the whole card
+    float dustG = step(.975, hash(cell))*pow(max(0., sin(hash(cell + 3.)*6.28 + uEye.x*4. + uEye.y*3.)), 6.);
+    col += GOLD*dustG*1.2*F*art + GOLD*band*.1*F*art;
+  } else if (is(5.)) {
     float t = dot(p, normalize(vec2(1., -.38)));
     float lines = pow(.5 + .5*sin(t*520.), 10.);
     vec3 rb = spectrum(t*3. + uEye.x*1.6 + uEye.y*1.2);
-    float env = .35 + .65*band;
-    col += rb*lines*env*.55*F*(1. - boxM*.6);
-    col = mix(col, metal(col, mix(SILVER, rb, .6), streak, .6), nameM*F);
+    col += rb*lines*(.35 + .65*band)*.55*F*(1. - boxM*.6);
     vec2 c = fract(cellUV) - .5;
-    float seed = hash(cell);
     float star = pow(max(0., 1. - abs(c.x)*14.), 10.)*pow(max(0., 1. - abs(c.y)*2.2), 4.)
                + pow(max(0., 1. - abs(c.y)*14.), 10.)*pow(max(0., 1. - abs(c.x)*2.2), 4.);
-    col += vec3(star*step(.982, seed)*band*1.4*F);
-  } else if (is(6.)) {              // Ghost Rare: silvery holographic art, cold glowing edges
+    col += vec3(star*step(.982, hash(cell))*band*1.4*F);
+  } else if (is(6.)) {
     float g = dot(col, LUMA);
-    vec3 ghost = vec3(.78, .87, 1.)*(.25 + g*1.25);
-    ghost += spec*band*.3;
+    vec3 ghost = vec3(.78, .87, 1.)*(.25 + g*1.25) + spec*band*.3;
     col = mix(col, ghost, art*.92*F);
-    col = mix(col, metal(col, SILVER, streak, .6), nameM*F);
-  } else if (is(7.)) {              // Quarter Century: diamond-dust glitter across the whole card
+  } else if (is(7.)) {
     vec2 c = fract(cellUV) - .5;
-    float seed = hash(cell), ang = seed*6.28318;
-    float facet = pow(max(0., cos(ang + uEye.x*5. + uEye.y*3.5)), 14.);
-    float sparkle = facet*smoothstep(.5, .15, length(c));
-    vec3 tint = spectrum(seed + phase*.4);
-    col += tint*sparkle*(art*1.8 + frameM*1. + boxM*.15)*F;
+    float seed = hash(cell);
+    float facet = pow(max(0., cos(seed*6.28318 + uEye.x*5. + uEye.y*3.5)), 14.);
+    col += spectrum(seed + phase*.4)*facet*smoothstep(.5, .15, length(c))*(art*1.8 + frameM*1. + boxM*.15)*F;
     col += spec*band*.14*F*art;
-    col = mix(col, metal(col, mix(SILVER, spec, .4), streak, .6), nameM*F);
-  } else {                          // Common: plain print
+  } else {
     col += spec*band*.04*F*art;
+  }
+  if (uHasText < .5) col = letterFinish(col, p, nameM, streak, spec);   // legacy cards without a text layer
+
+  // ---------- floating text layer ----------
+  if (uHasText > .5) {
+    vec2 o = uTextEye*.011*uTextFloat;                               // above the card: moves against the eye
+    float vis = 1., lift = 0.;
+    vec3 emit = vec3(0.);
+    if (mode(1.)) {                                                  // grimoire: line-by-line reveal
+      float q = revealQ(p);
+      vis = smoothstep(0., .25, q);
+      lift = (1. - q)*step(.001, q)*.016;
+    } else if (mode(3.)) {                                           // levitate: continuous wave
+      float a0 = smoothstep(0., .9, uIntro);
+      vis = a0; lift = (1. - a0)*.012;
+      o.y += sin(p.x*16. + uTime*2.2)*.0024*(.4 + uTextFloat);
+      o.x += sin(p.y*40. + uTime*1.5)*.0006;
+    } else if (!mode(2.)) {                                          // float / radiance: rise in
+      float a0 = smoothstep(0., mode(4.) ? .45 : .8, uIntro);
+      vis = a0; lift = (1. - a0)*.01;
+    }
+    o.y += lift;
+    vec2 tp = p + o;
+    vec4 tx = texture2D(uText, tp);
+    float rim = clamp(tx.a - texture2D(uText, tp + uPx*2.).a, 0., 1.);
+    if (mode(2.)) {                                                  // rune burn: noise dissolve + embers
+      float n = vnoise(tp*vec2(70., 70.*uAspect));
+      float th = uIntro*.75;
+      vis = smoothstep(n, n + .07, th);
+      float edge = vis*(1. - smoothstep(n + .02, n + .14, th));
+      emit += vec3(1., .42, .08)*edge*3.*tx.a;
+      float flick = .5 + .5*sin(uTime*6. + hash(floor(tp*vec2(110., 160.)))*6.28);
+      emit += vec3(1., .5, .15)*rim*.9*flick*vis;
+    }
+    float nm = texture2D(uFx, tp).r;
+    // soft shadow cast on the card plane (light from top-left)
+    if (uTextFloat > 0.) {
+      vec2 sd = vec2(.0026, .0040)*(.5 + uTextFloat) + lift*vec2(.15, .5);
+      float sh = 0.;
+      sh += texture2D(uText, tp - sd + vec2(uPx.x, 0.)).a;
+      sh += texture2D(uText, tp - sd - vec2(uPx.x, 0.)).a;
+      sh += texture2D(uText, tp - sd + vec2(0., uPx.y)).a;
+      sh += texture2D(uText, tp - sd - vec2(0., uPx.y)).a;
+      col *= 1. - sh*.25*.45*uTextFloat*vis;
+    }
+    // dark halo behind foil lettering keeps names readable on a plate of similar brightness
+    if (uFinish > .5 && !is(4.)) {
+      float halo = 0.;
+      halo = max(halo, texture2D(uText, tp + vec2(uPx.x*2.5, 0.)).a);
+      halo = max(halo, texture2D(uText, tp - vec2(uPx.x*2.5, 0.)).a);
+      halo = max(halo, texture2D(uText, tp + vec2(0., uPx.y*2.5)).a);
+      halo = max(halo, texture2D(uText, tp - vec2(0., uPx.y*2.5)).a);
+      col = mix(col, col*.3, halo*nm*.85*F*vis);
+    }
+    vec3 lc = letterFinish(tx.rgb, tp, nm, streak, spec);
+    if (mode(1.)) {                                                  // burning-gold glyphs before they settle
+      float q = revealQ(p);
+      float hot = (1. - q)*step(.001, q);
+      lc = mix(lc, GOLD*1.6 + vec3(.3), hot);
+      emit += GOLD*hot*1.2*tx.a;
+    }
+    col = mix(col, lc, tx.a*vis);
+    col += emit;
+
+    // particles rising from the page
+    float region = clamp(texture2D(uFx, p).r*2. + texture2D(uFx, p).b, 0., 1.);
+    if (mode(1.)) {
+      float near = exp(-abs(p.y - front())*22.)*step(uIntro, 2.2);
+      col += GOLD*1.4*dust(p, uTime, .16, 3.5, .16)*region*(.1 + 2.*near);
+    } else if (mode(2.)) {
+      col += vec3(1., .45, .1)*1.6*dust(p, uTime, .07, 5., .12)*region;
+    } else if (mode(3.)) {
+      col += vec3(.75, .9, 1.)*1.3*dust(p + vec2(0., sin(uTime + p.x*9.)*.004), uTime*.6, .09, 2.5, .14)*region;
+    } else if (mode(4.)) {                                           // radiance: light shafts streaming out of the text
+      vec2 dir = normalize(p - vec2(.5, .55) + 1e-4);
+      float rays = 0., dec = 1.;
+      for (int i = 1; i <= 16; i++) {
+        rays += texture2D(uText, tp - dir*float(i)*.006).a*dec;
+        dec *= .88;
+      }
+      float inten = 2.2*exp(-uIntro*.9) + .22*(.5 + .5*sin(uTime*1.8));
+      col += vec3(1., .9, .65)*rays*.24*inten*(1. - tx.a*.6);
+      col += vec3(1., .9, .6)*tx.a*.5*exp(-uIntro*1.5);            // glyphs flash white-gold first
+    }
   }
 
   // ---------- contour glow ----------
@@ -187,10 +330,10 @@ void main(){
     }
     halo = halo/8.*monA;
     vec3 gc = is(6.) ? vec3(.8, .92, 1.) : (is(4.) || is(3.)) ? GOLD : spec*.8 + .35;
-    col += gc*(line*1.4 + halo*.9)*uGlow*(.35 + .65*band);
+    float pulse = uAnim > .5 ? .75 + .25*sin(uTime*2.) : 1.;
+    col += gc*(line*1.4 + halo*.9)*uGlow*(.35 + .65*band)*pulse;
   }
 
-  // Specular glare spot.
   vec2 gp = (p - (.5 - uEye*.55))*vec2(1., uAspect*.75);
   col += vec3(pow(max(0., 1. - length(gp)*1.15), 4.))*.2*(.4 + .6*F);
 
@@ -246,9 +389,11 @@ export async function createHolo(canvas, base, card) {
   gl.enableVertexAttribArray(loc);
   gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
 
-  const names = ['ui', 'background', 'monster', 'structure', 'fx'];
-  const samplers = ['uUi', 'uBg', 'uMon', 'uStr', 'uFx'];
-  const imgs = await Promise.all(names.map(k => card.layers[k] ? loadImage(base + card.layers[k]) : null));
+  const L = card.layers;
+  const hasText = Boolean(L.text && L.ui_clean);
+  const sources = [hasText ? L.ui_clean : L.ui, L.background, L.monster, L.structure, L.fx, L.text, L.depth];
+  const samplers = ['uUi', 'uBg', 'uMon', 'uStr', 'uFx', 'uText', 'uDep'];
+  const imgs = await Promise.all(sources.map(s => s ? loadImage(base + s) : null));
   const touch = edgeTouch(imgs[2]);
   imgs.forEach((img, i) => {
     const t = gl.createTexture();
@@ -256,7 +401,7 @@ export async function createHolo(canvas, base, card) {
     gl.bindTexture(gl.TEXTURE_2D, t);
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
     if (img) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
-    else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([0, 0, 0, 255]));
+    else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([0, 0, 0, 0]));
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
@@ -272,6 +417,8 @@ export async function createHolo(canvas, base, card) {
   gl.uniform4f(U('uTouch'), ...touch);
   gl.uniform1f(U('uAspect'), H/W);
   gl.uniform1f(U('uRadius'), .032);
+  gl.uniform1f(U('uHasText'), hasText ? 1 : 0);
+  gl.uniform1f(U('uHasDepth'), L.depth ? 1 : 0);
 
   function resize() {
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -282,16 +429,24 @@ export async function createHolo(canvas, base, card) {
   }
 
   return {
-    touch,
+    touch, hasText,
     render(s) {
       resize();
       gl.uniform2f(U('uEye'), s.eye[0], s.eye[1]);
+      gl.uniform2f(U('uMonEye'), s.monEye[0], s.monEye[1]);
+      gl.uniform2f(U('uTextEye'), s.textEye[0], s.textEye[1]);
       gl.uniform1f(U('uDepth'), s.depth);
       gl.uniform1f(U('uGlow'), s.glow);
       gl.uniform1f(U('uFoil'), s.foil);
       gl.uniform1f(U('uBgPar'), s.bgPar);
       gl.uniform1f(U('uFinish'), s.finish);
-      gl.uniform1f(U('uTime'), s.time || 0);
+      gl.uniform1f(U('uTime'), s.time);
+      gl.uniform1f(U('uIntro'), s.intro);
+      gl.uniform1f(U('uTextMode'), s.textMode);
+      gl.uniform1f(U('uTextFloat'), s.textFloat);
+      gl.uniform1f(U('uAnim'), s.anim ? 1 : 0);
+      gl.uniform4f(U('uBgAnim'), ...s.bgAnim);
+      gl.uniform1f(U('uBgSpeed'), s.bgSpeed);
       gl.clearColor(0, 0, 0, 0);
       gl.clear(gl.COLOR_BUFFER_BIT);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);

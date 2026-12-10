@@ -68,7 +68,13 @@ uses *relative* darkness + *absolute* chroma — relative saturation fails on da
 - Layer order: background (window only, deep parallax) → frame/text → monster (depth parallax, anchored on window
   edges it touches, may pop over the frame when depth > 0) → rarity finish → contour glow → glare.
 - Finishes are independent of the card: `FINISHES` in `viewer/holo.js`; defaults per card in `viewer/app.js`.
-- `?pose=rotX,rotY,depth,flipped&finish=<id>#<slug>` freezes a pose for screenshots / visual regression.
+- Motion without video: depth-map parallax + breathing + extremity sway + spring inertia for the monster; per-card
+  background presets (`BG_ANIM`: spin / flow / pulse); a peeled text layer that floats, casts a shadow, lags with a
+  spring and plays an intro effect (float, grimoire, rune burn, levitate, radiance). All of it is toggled by "动态".
+- `?pose=rotX,rotY,depth,flipped&finish=<id>&text=<id>&t=<s>&intro=<s>#<slug>` freezes pose, clock and intro progress
+  for frame-exact screenshots / GIFs / visual regression. Crop screenshots using the canvas' `getBoundingClientRect()`
+  from the same run — estimated crop boxes drift between runs.
+- Judge effects on faces separately: strong emboss/relief on a monster face reads as a grimace; damp it on `monA`.
 - Gyroscope needs HTTPS (secure context) and an iOS permission prompt inside a user gesture; desktop has no sensor.
 
 ## 6. Acceptance checklist

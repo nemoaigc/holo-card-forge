@@ -36,6 +36,12 @@
     </div>
     <div class="finish-head">卡面工艺 <span id="finishEn"></span></div>
     <div class="finishes" id="finishes" role="radiogroup" aria-label="卡面工艺"></div>
+    <div id="textGroup">
+      <div class="finish-head">文字特效 <span id="textEn"></span></div>
+      <div class="finishes modes" id="textModes" role="radiogroup" aria-label="文字特效"></div>
+      <label class="ctl"><span>Text float 文字浮起</span><input type="range" id="textFloat" min="0" max="1" step="0.01" value="0.6"><output for="textFloat"></output></label>
+      <label class="ctl"><span>Wobble 跟随抖动</span><input type="range" id="wobble" min="0" max="1" step="0.01" value="0.6"><output for="wobble"></output></label>
+    </div>
     <label class="ctl"><span>Depth 深度</span><input type="range" id="depth" min="-3" max="3" step="0.05" value="1.5"><output for="depth"></output></label>
     <label class="ctl"><span>Contour glow 轮廓光</span><input type="range" id="glow" min="0" max="3" step="0.05" value="0.25"><output for="glow"></output></label>
     <label class="ctl"><span>Foil 镭射</span><input type="range" id="foil" min="0" max="1" step="0.01" value="0.85"><output for="foil"></output></label>
@@ -44,6 +50,8 @@
       <button id="motion">启用体感</button>
       <button id="recenter">回正</button>
       <button id="flip">翻面</button>
+      <button id="anim" aria-pressed="true">动态</button>
+      <button id="replay">重播入场</button>
       <button id="sway" aria-pressed="true">自动摆动</button>
       <button id="inspect" aria-pressed="false">检查模式</button>
     </div>
