@@ -89,6 +89,10 @@ viewer/                        静态网页查看器 + 卡册（Cursor 负责）
   pure white, farthest parts dark gray, smooth continuous gradients that follow the 3D volume (rounded limbs, chest, head,
   wing membranes, folds of cloth). Everything outside the creature is pure black. Identical canvas, position, scale and
   silhouette. No outlines, no texture, no shading from lighting, no text.
+- **bgdepth**：Convert this painted scene into a grayscale depth map: the parts of the scene nearest to the viewer pure white, the
+  farthest distance (sky, space, far backdrop) black, with smooth continuous gradients that follow the 3D layout of the
+  scene (floors, walls, rings, clouds, planets). Separate foreground objects from what lies behind them with clear depth
+  steps. Identical canvas, framing and scale. No outlines, no texture, no lighting, no text.
 
 ### 可动部件（`pipeline/parts.py`，每卡 1 次 NB3 调用）
 
@@ -123,6 +127,7 @@ viewer/                        静态网页查看器 + 卡册（Cursor 负责）
 | `layers/text.png` | 剥离出的文字墨迹 RGBA（颜色已对底板反预乘，移动后无光晕） |
 | `layers/ui_clean.png` | 去掉文字、用归一化卷积补好底板的卡框，供文字浮起/动画使用 |
 | `layers/depth.png` | 怪兽深度图（`pipeline/depth.py`，1 次 NB3 调用），用于体积视差与呼吸 |
+| `layers/bg_depth.png` | 背景场景深度图（`pipeline/depth.py --background`，1 次 NB3 调用，prompt `bgdepth`），用于窗内远/中/近景视差 |
 | `thumb.jpg` | 先去网点再缩小的卡册缩略图（`build_index.py`），避免摩尔纹 |
 
 ## 渲染器（viewer/，静态 ES Modules，无构建步骤）
@@ -147,10 +152,13 @@ viewer/                        静态网页查看器 + 卡册（Cursor 负责）
   （颜色 + 前景权重）。每个部件绕关节 `pivot` 做旋转（根部 `rot` + 末端滞后 `tip`/`lag`，翅膀会弯而不是像木板一样摆）、沿轴缩放（扑翼透视）、
   位移；被窗口截断的边（`pins`，默认取部件 alpha 触边）附近位移衰减为 0。部件在深度视差/呼吸/弹簧惯性之后采样，因此与它们兼容；
   轮廓辉光跟随部件。纹理单元 < 9 时退化为部件全部画在身体前面。没有部件的卡渲染与之前完全相同。
-- **背景**（`viewer/bganim.js` 的 `BG_ANIM`，所有模式都有界，时间再长也不会累积扭曲）：`ring` 魔法阵（内盘持续转、文字环来回摆，分界正好落在
-  从 background.png 拟合出的金色圆线上，旋转不变所以无缝；按等比像素空间旋转；靠近纹理裁切处摆幅渐弱）/ `flow` 星云烟雾（双相位
-  flow map，边缘与 `protect` 圆盘内不流动，行星保持形状）/ `radial` 能量从中心外涌（同上 + 亮度波）/ `glow` 不做几何变形，只让绿色能量线
-  随光环发亮（艾克佐迪亚的补全网格经不起扭曲）。
+- **窗口纵深（裸眼 3D，`viewer/window3d.js`，默认开）**：卡图窗口是凹进卡面的一扇窗，场景有真实纵深。
+  `layers/bg_depth.png`（NB3 `bgdepth`）作为高度场，从窗口平面沿视线步进 24 步（视差遮挡映射）：近景贴着窗口几乎不动，
+  远景错开最多（`far`），近景遮挡远景；远处略暗、去饱和（空气透视）。窗口四周有内壁（`wall`，随倾斜出现在场景滑开的一侧，
+  受光面亮、背光面暗）和窗沿投在场景上的阴影。怪兽的柔和投影（模糊 alpha）落在场景中景上；depth > 0 时怪兽探出窗框，
+  投影落在卡框上。怪兽体积视差改用平滑后的深度，消除深度台阶处的重影（青眼脖子双线）。窗口截断处锚定不变。
+- **背景自动画**（`viewer/bganim.js`）：`BG_PRESETS` 里保留 ring / flow / radial / glow 四种有界动画，但 `BG_ANIM` 默认为空（关闭）——
+  用户要的是窗内纵深，不是背景自己动。
 - **文字层**：有 `text.png` + `ui_clean.png` 时启用。文字浮在卡面上方（视差 + 投影），用欠阻尼弹簧（`uTextEye`）实现转动时的
   滞后—过冲—回弹；卡名的工艺烫字在文字层上着色，并带暗色衬底保证可读。入场特效（打开、翻回正面、"重播入场"时触发）：
   浮起 / 魔法书（逐行显形，金色燃字后落成墨迹 + 光尘）/ 符文燃烧（噪声溶解 + 余烬）/ 悬浮咒文（持续波动 + 粒子）/

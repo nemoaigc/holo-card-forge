@@ -59,6 +59,13 @@ Each entry: what happened → why → what we do now.
   from the opened mask.
 - GLSL ES 1.0 only allows loop indices into uniform arrays at the call site — pass `uP[i]` values into helpers.
 
+- Users read "3D" as depth behind a window (naked-eye 3D billboards), not as a background that animates itself, and
+  they notice when a still image is rotated/warped to fake motion. Ask what "dynamic" means before building it.
+- A raw monster depth map used for iterative parallax folds over at depth steps (duplicated neck outline at 22° tilt);
+  smooth it (we downsample to ~96 px and upscale) before using it for displacement.
+- Gemini Omni image-to-video loops by construction when the same image is passed as first and last frame; the body
+  still drifts/zooms mid-clip and fine print detail softens (first-frame MAE 0.064 vs 0.014 for NB3 frames).
+
 ## Process
 - Dispatching sub-agents (Cursor/Antigravity/Codex) for the renderer produced work far from the target; the renderer
   needed tight visual iteration with screenshots at fixed poses (`?pose=`). Keep visual work in one loop.

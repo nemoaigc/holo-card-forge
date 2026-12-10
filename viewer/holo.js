@@ -7,6 +7,7 @@
 // warped around its joint and drawn twice — occluded fill behind the body, visible pixels (core) in front.
 import { loadRig } from './rigs.js';
 import { bgUniforms } from './bganim.js';
+import { sceneTexture, WINDOW3D } from './window3d.js';
 
 export const FINISHES = [
   { id: 'common',    label: '普通',        en: 'Common' },
@@ -32,7 +33,9 @@ void main(){ vP = vec2(pos.x*.5+.5, .5-pos.y*.5); gl_Position = vec4(pos,0.,1.);
 
 const FRAG = `precision highp float;
 varying vec2 vP;
-uniform sampler2D uUi, uBg, uMon, uStr, uFx, uText, uDep, uPartTex, uPartCore;
+uniform sampler2D uUi, uBg, uMon, uStr, uFx, uText, uDep, uPartTex, uPartCore, uScene;
+uniform float uHasScene;
+uniform vec4 uWin, uWin2;   // window3d.js: far, near, wall, haze | steps(unused), shadow, frameShadow, -
 uniform float uParts, uArtAsp, uHasCore;
 uniform vec4 uPA[4], uPB[4], uPC[4], uPD[4], uPR[4], uPE[4];
 uniform vec4 uArt, uPop, uTouch, uBgAnim, uBgA2, uBgA3, uBgA4;
@@ -76,9 +79,42 @@ vec3 flowTex(vec2 b, vec2 d, float ph){
   float f1 = fract(ph), f2 = fract(ph + .5), w1 = 1. - abs(2.*f1 - 1.);
   return bgTex(b - d*(f1 - .5))*w1 + bgTex(b - d*(f2 - .5))*(1. - w1);
 }
+// Window 3D: march a ray from the window plane into the scene depth field (R of uScene). Near planes sit just
+// behind the opening and barely move; far planes slide the most and get occluded by nearer ones.
+float sceneD(vec2 b){ return texture2D(uScene, clamp(b, 0., 1.)).r; }
+vec2 bgPOM(vec2 a, out float dz){
+  if (uHasScene < .5) { dz = .5; return bgUV(a); }
+  float zoom = 1.05 + .25*uBgPar;
+  vec2 b0 = (a - .5)/zoom + .5;
+  vec2 V = -uEye*uWin.x*uBgPar;
+  float ph = 0., ps = 1.;
+  vec2 uv = b0;
+  for (int i = 0; i < 24; i++) {
+    float h = float(i)/23.;
+    uv = b0 + V*h;
+    float s = uWin.y + (1. - uWin.y)*(1. - sceneD(uv));       // surface depth below the window plane
+    if (s <= h) {
+      float t = clamp((ps - ph)/max((ps - ph) - (s - h), 1e-4), 0., 1.);
+      uv = b0 + V*mix(ph, h, t);
+      break;
+    }
+    ph = h; ps = s;
+  }
+  dz = sceneD(uv);
+  return uv;
+}
+vec3 bgAnimColor(vec2 b);
 vec3 bgColor(vec2 a){
-  vec2 b = bgUV(a);
-  if (uAnim < .5 || uBgAnim.x < .5) return bgTex(b);
+  float dz;
+  vec2 b = bgPOM(a, dz);
+  vec3 c = (uAnim < .5 || uBgAnim.x < .5) ? bgTex(b) : bgAnimColor(b);
+  if (uHasScene > .5) {                                          // aerial perspective: far planes recede
+    float l = dot(c, LUMA);
+    c = mix(c, mix(c, vec3(l), .35)*.78, uWin.w*(1. - dz));
+  }
+  return c;
+}
+vec3 bgAnimColor(vec2 b){
   float t = uTime*uBgSpeed;
   vec2 asp = vec2(1., uArtAsp), c = uBgAnim.yz;
   if (abs(uBgAnim.x - 1.) < .5) {                       // ring: disc spins, lettered ring rocks
@@ -140,7 +176,8 @@ vec2 monUV(vec2 a){
   if (uHasDepth > .5) {                                          // volumetric parallax
     vec2 base = m;
     for (int i = 0; i < 3; i++) {
-      float d = texture2D(uDep, clamp(m, 0., 1.)).r;
+      // smoothed depth (window3d.js) when available: the raw map folds over at depth steps
+      float d = uHasScene > .5 ? texture2D(uScene, clamp(m, 0., 1.)).b : texture2D(uDep, clamp(m, 0., 1.)).r;
       m = base + uMonEye*.032*(d - .45)*w;
     }
   }
@@ -245,6 +282,32 @@ void main(){
   float frameM = (uHasText > .5 ? clamp(fx.g + fx.r, 0., 1.) : fx.g)*(1. - inArt);
   float monA = mon.a;
 
+  if (uHasScene > .5) {
+    vec2 e = uEye*uBgPar;
+    if (inArt > 0.) {
+      // the monster's soft shadow lies on the scene (mid depth: it slides with the background)
+      vec2 so = a - vec2(.028, .036) + uEye*uWin.x*.45*uBgPar;
+      bg *= 1. - uWin2.y*texture2D(uScene, clamp(so, 0., 1.)).g*inside01(so);
+      // recessed window: inner walls appear on the side the scene slides away from; the lip shades the scene
+      float W = uWin.z;
+      float dl = a.x, dr = 1. - a.x, dt = a.y*uArtAsp, db = (1. - a.y)*uArtAsp;
+      float wl = max(e.x, 0.)*W, wr = max(-e.x, 0.)*W, wt = max(e.y, 0.)*W, wb = max(-e.y, 0.)*W;
+      float ao = exp(-min(min(dl, dr), min(dt, db))/.022);
+      bg *= 1. - .3*ao;
+      vec3 wallC = vec3(.2, .17, .14);
+      float wall = 0., lit = 0., t = 0.;
+      if (dl < wl) { wall = 1.; lit = .35; t = dl/wl; }
+      if (dr < wr && dr/wr < (wall > 0. ? t : 2.)) { wall = 1.; lit = .85; t = dr/wr; }
+      if (dt < wt && dt/wt < (wall > 0. ? t : 2.)) { wall = 1.; lit = .3; t = dt/wt; }
+      if (db < wb && db/wb < (wall > 0. ? t : 2.)) { wall = 1.; lit = .95; t = db/wb; }
+      bg = mix(bg, wallC*lit*(1.15 - .7*t), wall*smoothstep(0., .0025, min(min(dl, dr), min(dt, db)) + .0025));
+    } else if (uDepth > 0.) {
+      // a monster leaning out of the window casts its shadow on the frame
+      vec2 so = a - vec2(.016, .022)*uDepth;
+      float sh = texture2D(uScene, clamp(so, 0., 1.)).g*inside01(so);
+      ui.rgb *= 1. - uWin2.z*sh*clamp(uDepth/1.5, 0., 1.)*(1. - mon.a);
+    }
+  }
   vec3 col = mix(ui.rgb, bg, inArt*(1. - ui.a));
   col = mix(col, mon.rgb, mon.a);
   float art = max(inArt, monA);
@@ -471,18 +534,22 @@ export async function createHolo(canvas, base, card) {
   const hasText = Boolean(L.text && L.ui_clean);
   const sources = [hasText ? L.ui_clean : L.ui, L.background, L.monster, L.structure, L.fx, L.text, L.depth];
   const samplers = ['uUi', 'uBg', 'uMon', 'uStr', 'uFx', 'uText', 'uDep'];
-  const [imgs, rig] = await Promise.all([
+  const [imgs, rig, sceneImgs] = await Promise.all([
     Promise.all(sources.map(s => s ? loadImage(base + s) : null)),
     loadRig(card.slug, base, card).catch(err => { console.warn('rig disabled:', err); return null; }),
+    Promise.all([L.bg_depth ? loadImage(base + L.bg_depth).catch(() => null) : null, loadImage(base + L.monster)]),
   ]);
   const touch = edgeTouch(imgs[2]);                 // anchoring follows the full monster silhouette
   const units = gl.getParameter(gl.MAX_TEXTURE_IMAGE_UNITS);
+  const scene = sceneTexture(sceneImgs[0], sceneImgs[1], imgs[6]);
   if (rig) {
     imgs[2] = rig.body;
     samplers.push('uPartTex');
     imgs.push(rig.color);
     if (units >= 9) { samplers.push('uPartCore'); imgs.push(rig.core); }
   }
+  const hasScene = imgs.length < units;
+  if (hasScene) { samplers.push('uScene'); imgs.push(scene); }
   imgs.forEach((img, i) => {
     const t = gl.createTexture();
     gl.activeTexture(gl.TEXTURE0 + i);
@@ -509,6 +576,9 @@ export async function createHolo(canvas, base, card) {
   gl.uniform1f(U('uHasDepth'), L.depth ? 1 : 0);
   gl.uniform1f(U('uHasCore'), rig && units >= 9 ? 1 : 0);
   gl.uniform1f(U('uParts'), 0);
+  gl.uniform1f(U('uHasScene'), hasScene && sceneImgs[0] ? 1 : 0);
+  gl.uniform4f(U('uWin'), WINDOW3D.far, WINDOW3D.near, WINDOW3D.wall, WINDOW3D.haze);
+  gl.uniform4f(U('uWin2'), WINDOW3D.steps, WINDOW3D.shadow, WINDOW3D.frameShadow, 0);
   gl.uniform1f(U('uArtAsp'), card.art_rect[3]/card.art_rect[2]);
   function setRig(t, anim) {
     const r = rig.uniforms(t, anim);

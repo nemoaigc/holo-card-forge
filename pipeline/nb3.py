@@ -156,14 +156,14 @@ class Client:
     def scrub(self, text):
         return text.replace(self._key, "[REDACTED]") if self._key else text
 
-    def exchange(self, url, body=None):
+    def exchange(self, url, body=None, timeout=180):
         if not self._key:
             raise NB3Error("GEMINI_API_KEY is missing")
         req = request.Request(url, data=body, headers={"Content-Type": "application/json"})
         # urllib must not forward credentials on redirects.
         req.add_unredirected_header("x-goog-api-key", self._key)
         try:
-            with request.urlopen(req, timeout=180) as response:
+            with request.urlopen(req, timeout=timeout) as response:
                 return json.load(response)
         except error.HTTPError as exc:
             code = exc.code

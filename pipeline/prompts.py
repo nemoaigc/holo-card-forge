@@ -36,3 +36,10 @@ PART = (
     "scale, pose, colors and line art. Do not redraw, restyle, recenter or crop. Everything else transparent."
 )
 PART_PROMPTS = {"body": BODY, "part": PART}
+BGDEPTH = (
+    "Convert this painted scene into a grayscale depth map: the parts of the scene nearest to the viewer pure white, "
+    "the farthest distance (sky, space, far backdrop) black, with smooth continuous gradients that follow the 3D layout "
+    "of the scene (floors, walls, rings, clouds, planets). Separate foreground objects from what lies behind them with "
+    "clear depth steps. Identical canvas, framing and scale. No outlines, no texture, no lighting, no text."
+)
+PROMPTS["bgdepth"] = BGDEPTH

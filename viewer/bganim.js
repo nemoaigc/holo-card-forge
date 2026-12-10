@@ -10,7 +10,9 @@
 //   radial — energy burst: the same flow map pointing away from `center`, plus a soft brightness wave.
 //   glow   — no geometry at all: energy rings travel outward and light up only green, glowing pixels (Exodia's
 //            inpainted grid would wobble visibly under any warp).
-export const BG_ANIM = {
+// Off by default (user feedback: the background should read as depth behind a window, not move by itself — see
+// viewer/window3d.js). The presets stay available: set BG_ANIM[slug] = BG_PRESETS[slug] to turn one back on.
+export const BG_PRESETS = {
   'dark-magician': { mode: 'ring', center: [.5024, .4825], rIn: .3755, rOut: .533, spin: .06, rock: .1, rockHz: .07 },
   'dark-magician-girl': { mode: 'ring', center: [.4911, .5175], rIn: .3596, rOut: .5456, spin: -.06, rock: .09, rockHz: .06 },
   'blue-eyes-white-dragon': { mode: 'flow', dir: [1, -.08], amp: .03, speed: .1, noise: .7,
@@ -19,6 +21,8 @@ export const BG_ANIM = {
   'red-eyes-black-dragon': { mode: 'radial', center: [.5, .45], radius: .75, amp: .03, speed: .14, pulse: .1 },
   'exodia-the-forbidden-one': { mode: 'glow', center: [.5, .47], radius: .8, gain: .55, speed: .22 },
 };
+
+export const BG_ANIM = {};
 
 const MODES = { ring: 1, flow: 2, radial: 3, glow: 4 };
 

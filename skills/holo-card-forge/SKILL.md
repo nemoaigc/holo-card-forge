@@ -46,6 +46,8 @@ Requires `GEMINI_API_KEY` in `.env` (see `.env.example`). Check model availabili
 - **structure** (from the final monster) → thin white contour lines for the glow.
 
 `python3 pipeline/depth.py [slug…]` — 1 call → `layers/depth.png` (white = near) for volumetric parallax / breathing.
+`python3 pipeline/depth.py --background [slug…]` — 1 call → `layers/bg_depth.png`, the scene's depth behind the art
+window (window 3D: far/mid/near planes slide against each other, see SPEC).
 
 The art is padded to the nearest supported aspect ratio, sent at 2K, then cropped back. Alignment is measured
 (masked MAE + estimated bbox offset); cards beyond threshold get `needs_review`. Review `review/black.png`,
@@ -87,6 +89,8 @@ uses *relative* darkness + *absolute* chroma — relative saturation fails on da
 - Layer order: background (window only, deep parallax) → frame/text → monster (depth parallax, anchored on window
   edges it touches, may pop over the frame when depth > 0) → rarity finish → contour glow → glare.
 - Finishes are independent of the card: `FINISHES` in `viewer/holo.js`; defaults per card in `viewer/app.js`.
+- Depth reads best as a **window**, not as a moving background: recessed walls, a lip shadow, a height-field ray march
+  through the scene depth and the monster's shadow (`viewer/window3d.js`). Self-animated backgrounds were rejected by the user.
 - Motion without video: rigged parts (`viewer/rigs.js`, see 3b) + depth-map parallax + breathing + extremity sway +
   spring inertia for the monster; per-card background presets (`viewer/bganim.js`: ring / flow / radial / glow — all
   bounded in time, see SPEC); a peeled text layer that floats, casts a shadow, lags with a
