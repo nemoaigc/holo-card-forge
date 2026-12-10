@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>決闘者の卡册 · YGO 2.5D Holo</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <span class="kicker">DUEL MONSTERS · 2.5D HOLO</span>
+    <h1>決闘者の卡册</h1>
+  </div>
+  <p class="hint">倾斜卡片，看怪兽从卡图里浮出来</p>
+</header>
+
+<main id="gallery" class="gallery" aria-label="卡册"></main>
+
+<section id="detail" class="detail" hidden aria-label="卡牌详情">
+  <button class="close" id="close" aria-label="返回卡册">← 卡册</button>
+  <div class="stage" id="stage" tabindex="0" aria-label="拖拽倾斜，点击翻面">
+    <div class="card3d" id="card3d">
+      <div class="face front"><canvas id="canvas"></canvas></div>
+      <div class="face back"><img id="back" alt="卡背"></div>
+    </div>
+    <div class="status" id="status"></div>
+  </div>
+  <aside class="panel" id="panel">
+    <div class="title">
+      <div>
+        <div class="name-zh" id="nameZh"></div>
+        <div class="name-ja" id="nameJa"></div>
+      </div>
+      <span class="rarity" id="rarity"></span>
+    </div>
+    <div class="finish-head">卡面工艺 <span id="finishEn"></span></div>
+    <div class="finishes" id="finishes" role="radiogroup" aria-label="卡面工艺"></div>
+    <label class="ctl"><span>Depth 深度</span><input type="range" id="depth" min="-3" max="3" step="0.05" value="1.5"><output for="depth"></output></label>
+    <label class="ctl"><span>Contour glow 轮廓光</span><input type="range" id="glow" min="0" max="3" step="0.05" value="0.25"><output for="glow"></output></label>
+    <label class="ctl"><span>Foil 镭射</span><input type="range" id="foil" min="0" max="1" step="0.01" value="0.85"><output for="foil"></output></label>
+    <label class="ctl"><span>Background 背景视差</span><input type="range" id="bgPar" min="0" max="1" step="0.01" value="1"><output for="bgPar"></output></label>
+    <div class="buttons">
+      <button id="motion">启用体感</button>
+      <button id="recenter">回正</button>
+      <button id="flip">翻面</button>
+      <button id="sway" aria-pressed="true">自动摆动</button>
+      <button id="inspect" aria-pressed="false">检查模式</button>
+    </div>
+    <p class="foot">拖拽倾斜 · 点击翻面 · 方向键微调 · Esc 返回</p>
+  </aside>
+</section>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>

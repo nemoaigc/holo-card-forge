@@ -1,0 +1,54 @@
+{
+  "_note": "第一批：初代经典 6 张，日版扫描优先；黑魔导女孩与艾克佐迪亚无日版高清原画扫描，用英文 LDK2（用户 2026-12-10 确认）。source 为 Yugipedia 文件名；art_rect 可手动覆盖自动检测结果（source 像素坐标 [x,y,w,h]）。",
+  "back": "Back-JP.png",
+  "cards": [
+    {
+      "slug": "dark-magician",
+      "name_ja": "ブラック・マジシャン",
+      "name_zh": "黑魔导",
+      "source": "DarkMagician-E-JP-UR.png",
+      "rarity": "UR",
+      "attribute": "DARK"
+    },
+    {
+      "slug": "blue-eyes-white-dragon",
+      "name_ja": "青眼の白龍",
+      "name_zh": "青眼白龙",
+      "source": "BlueEyesWhiteDragon-VJMP-JP-UR.png",
+      "rarity": "UR",
+      "attribute": "LIGHT"
+    },
+    {
+      "slug": "red-eyes-black-dragon",
+      "name_ja": "真紅眼の黒竜",
+      "name_zh": "真红眼黑龙",
+      "source": "RedEyesBlackDragon-SD22-JP-C.png",
+      "rarity": "C",
+      "attribute": "DARK"
+    },
+    {
+      "slug": "dark-magician-girl",
+      "name_ja": "ブラック・マジシャン・ガール",
+      "name_zh": "黑魔导女孩",
+      "source": "DarkMagicianGirl-LDK2-EN-C-UE.png",
+      "rarity": "C",
+      "attribute": "DARK"
+    },
+    {
+      "slug": "summoned-skull",
+      "name_ja": "デーモンの召喚",
+      "name_zh": "恶魔召唤",
+      "source": "SummonedSkull-E-JP-C.png",
+      "rarity": "C",
+      "attribute": "DARK"
+    },
+    {
+      "slug": "exodia-the-forbidden-one",
+      "name_ja": "封印されしエクゾディア",
+      "name_zh": "被封印的艾克佐迪亚",
+      "source": "ExodiatheForbiddenOne-LDK2-EN-C-UE.png",
+      "rarity": "C",
+      "attribute": "DARK"
+    }
+  ]
+}

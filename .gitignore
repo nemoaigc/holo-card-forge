@@ -1,0 +1,10 @@
+.env
+.env.*
+!.env.example
+node_modules/
+__pycache__/
+.DS_Store
+# Konami 卡面版权素材与生成物不入库
+cards/source-hd/
+cards/jobs/
+cards/cache/
