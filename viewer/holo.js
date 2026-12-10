@@ -7,8 +7,14 @@
 // warped around its joint and drawn twice — occluded fill behind the body, visible pixels (core) in front.
 // Skeleton rigs (viewer/skeleton.js, Blue-Eyes): the parts are skinned meshes drawn by a vertex-shader pass into
 // FRONT / BACK / AUX render targets over the art window; this pass samples them where it samples the body.
+// Pop-out cards (viewer/popout.js): the monster is not drawn here at all — it lives on an overlay canvas in
+// perspective space in front of the card — and this pass only receives its planar shadow (uPopSh).
 import { loadRig } from './rigs.js';
 import { createSkeletonPass, bodyStructure, MARGIN as SKEL_MARGIN } from './skeleton.js';
+import { POPOUT, loadPopout, createMonsterDraw, createOverlay, clearOverlay, boneUniforms } from './popout.js';
+import { createBehavior } from './behavior.js';
+
+const QS = new URLSearchParams(location.search);
 import { bgUniforms } from './bganim.js';
 import { sceneTexture, WINDOW3D } from './window3d.js';
 
@@ -43,6 +49,8 @@ uniform float uParts, uArtAsp, uHasCore;
 uniform sampler2D uSkF, uSkB, uSkA;
 uniform float uSkel, uSkAux, uSkM, uSkBias;
 uniform vec2 uBodyOff;      // skeleton root bob (art UV), anchored like the breathing
+uniform sampler2D uPopSh;   // pop-out monster shadow on the card plane (card UV, mipmapped)
+uniform float uPopOn, uPopBias, uPopK;
 uniform vec4 uPA[4], uPB[4], uPC[4], uPD[4], uPR[4], uPE[4];
 uniform vec4 uArt, uPop, uTouch, uBgAnim, uBgA2, uBgA3, uBgA4;
 uniform vec2 uEye, uMonEye, uTextEye, uPx;
@@ -209,6 +217,7 @@ vec2 skUV(vec2 m){ return (m + uSkM)/(1. + 2.*uSkM); }
 vec4 monster(vec2 a, out vec2 sm){
   vec2 m = monUV(a);
   sm = m;
+  if (uPopOn > .5) return vec4(0.);
   vec2 bm = m - uBodyOff*anchorW(a);
   vec4 body = texture2D(uMon, clamp(bm, 0., 1.));
   body.a *= inside01(bm);
@@ -290,6 +299,7 @@ void main(){
   vec2 a = (p - uArt.xy)/aSize;
   float inArt = inside01(a);
 
+  float popSh = uPopOn > .5 ? texture2D(uPopSh, p, uPopBias).a : 0.;
   vec3 bg = bgColor(a);
   vec2 m;
   vec4 mon = monster(a, m);
@@ -404,6 +414,8 @@ void main(){
     col += spec*band*.04*F*art;
   }
   if (uHasText < .5) col = letterFinish(col, p, nameM, streak, spec);   // legacy cards without a text layer
+
+  col *= 1. - uPopK*popSh;                                         // pop-out monster shadow
 
   // ---------- floating text layer ----------
   if (uHasText > .5) {
@@ -541,6 +553,7 @@ function edgeTouch(img) {
 }
 
 export async function createHolo(canvas, base, card) {
+  clearOverlay();
   const gl = canvas.getContext('webgl', { premultipliedAlpha: true, alpha: true, antialias: false });
   if (!gl) throw new Error('浏览器不支持 WebGL');
   const prog = gl.createProgram();
@@ -568,8 +581,31 @@ export async function createHolo(canvas, base, card) {
   ]);
   const touch = edgeTouch(imgs[2]);                 // anchoring follows the full monster silhouette
   const units = gl.getParameter(gl.MAX_TEXTURE_IMAGE_UNITS);
+  let pop = null;
+  if (rig && POPOUT[card.slug] && QS.get('popout') !== '0' && units >= 9) {
+    try {
+      const model = await loadPopout(card.slug, base, card, rig);
+      const seed = QS.has('seed') ? +QS.get('seed') : undefined;
+      pop = { model, behavior: createBehavior(card.slug, seed), shadow: createMonsterDraw(gl, model),
+        overlay: createOverlay(canvas, model), tex: gl.createTexture(), fb: gl.createFramebuffer(), t: 0 };
+      gl.useProgram(prog);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, pop.tex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 512, 512, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+      gl.generateMipmap(gl.TEXTURE_2D);
+      for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR],
+        [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, pop.fb);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, pop.tex, 0);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      for (const t of (QS.get('poke') || '').split(',').filter(Boolean)) pop.behavior.poke(+t);
+      canvas.addEventListener('pointerenter', e => { if (e.pointerType === 'mouse') pop?.behavior.poke(pop.t); });
+      imgs[2] = null;                                // the card no longer paints the monster
+      samplers.push('uPopSh'); imgs.push({ target: pop.tex });
+    } catch (err) { console.warn('pop-out disabled:', err); pop?.overlay?.remove(); pop = null; gl.useProgram(prog); }
+  }
   let skel = null, skelAux = false;
-  if (rig && rig.skel && units >= 9) {
+  if (!pop && rig && rig.skel && units >= 9) {
     try {
       skel = createSkeletonPass(gl, rig.skel, rig, imgs[3]);
       gl.useProgram(prog);
@@ -579,14 +615,14 @@ export async function createHolo(canvas, base, card) {
       rts.forEach(i => { samplers.push(['uSkF', 'uSkB', 'uSkA'][i]); imgs.push({ target: skel.targets[i] }); });
     } catch (err) { console.warn('skeleton disabled:', err); skel = null; gl.useProgram(prog); }
   }
-  if (rig) imgs[2] = rig.body;
-  if (rig && !skel) {
+  if (rig && !pop) imgs[2] = rig.body;
+  if (rig && !skel && !pop) {
     samplers.push('uPartTex');
     imgs.push(rig.color);
     if (units >= 9) { samplers.push('uPartCore'); imgs.push(rig.core); }
   }
   // the shadow matte comes from the body alone when the wings are skinned meshes (they cast their own shadow)
-  const scene = sceneTexture(sceneImgs[0], skel ? rig.body : sceneImgs[1], imgs[6]);
+  const scene = sceneTexture(sceneImgs[0], skel || pop ? rig.body : sceneImgs[1], imgs[6]);
   const hasScene = imgs.length < units;
   if (hasScene) { samplers.push('uScene'); imgs.push(scene); }
   const texObjs = imgs.map((img, i) => {
@@ -628,7 +664,9 @@ export async function createHolo(canvas, base, card) {
   gl.uniform2f(U('uBodyOff'), 0, 0);
   gl.uniform1f(U('uHasScene'), hasScene && sceneImgs[0] ? 1 : 0);
   gl.uniform4f(U('uWin'), WINDOW3D.far, WINDOW3D.near, WINDOW3D.wall, WINDOW3D.haze);
-  gl.uniform4f(U('uWin2'), WINDOW3D.steps, WINDOW3D.shadow, WINDOW3D.frameShadow, 0);
+  gl.uniform4f(U('uWin2'), WINDOW3D.steps, pop ? 0 : WINDOW3D.shadow, pop ? 0 : WINDOW3D.frameShadow, 0);
+  gl.uniform1f(U('uPopOn'), pop ? 1 : 0);
+  gl.uniform1f(U('uPopK'), pop ? .5 : 0);
   gl.uniform1f(U('uArtAsp'), card.art_rect[3]/card.art_rect[2]);
   function setRig(t, anim) {
     const r = rig.uniforms(t, anim);
@@ -646,9 +684,30 @@ export async function createHolo(canvas, base, card) {
   }
 
   return {
-    touch, hasText, rig: rig ? rig.parts.map(p => p.id) : [], skeleton: Boolean(skel),
+    touch, hasText, rig: rig ? rig.parts.map(p => p.id) : [], skeleton: Boolean(skel), popout: pop,
     render(s) {
       resize();
+      if (pop) {                                    // pose → shadow pass here, monster on the overlay
+        pop.t = s.time;
+        const P = pop.behavior.pose(s.time, s.anim);
+        const bu = boneUniforms(pop.model, P);
+        pop.last = P;
+        gl.bindFramebuffer(gl.FRAMEBUFFER, pop.fb);
+        gl.viewport(0, 0, 512, 512);
+        gl.clearColor(0, 0, 0, 0);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+        pop.shadow.draw(bu, { mode: 1, cssW: canvas.clientWidth, cssH: canvas.clientHeight, L: [.28, .38] });
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, pop.tex); gl.generateMipmap(gl.TEXTURE_2D);
+        gl.useProgram(prog);
+        gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+        gl.enableVertexAttribArray(loc);
+        gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+        texObjs.forEach((t, i) => { gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, t); });
+        gl.viewport(0, 0, canvas.width, canvas.height);
+        gl.uniform1f(U('uPopBias'), 1.2 + Math.max(0, bu.rootDz + pop.model.cfg.lift)/45);
+        pop.overlay.render(bu, s.rot ?? [0, 0], s.eye, .1*s.foil*(s.finish > 0 ? 1 : .4));
+      }
       if (skel) {                                   // mesh pass first, then restore the full-screen pass state
         const M0 = skel.draw(s.time, s.anim, [canvas.width*aw/W, canvas.height*ah/H], skelAux);
         gl.useProgram(prog);

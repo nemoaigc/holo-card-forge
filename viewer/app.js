@@ -186,7 +186,7 @@ function frame(t) {
   const intro = FIX_INTRO ?? Math.max(-.01, (t - introStart)/1000);
   holo?.render({
     eye, monEye, textEye, depth: S.depth, bgPar: S.bgPar,
-    time: FIX_T ?? t/1000, intro, anim: S.anim,
+    time: FIX_T ?? t/1000, intro, anim: S.anim, rot: [rot.x, rot.y + flip],
     finish: S.inspect ? 0 : S.finish, textMode: S.inspect ? 0 : S.textMode, textFloat: S.inspect ? 0 : S.textFloat,
     glow: S.inspect ? 0 : S.glow, foil: S.inspect ? 0 : S.foil,
     bgAnim, bgSpeed: 1,
