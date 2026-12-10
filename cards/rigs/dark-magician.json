@@ -1,0 +1,34 @@
+{
+  "subject": "a dark magician in purple robes",
+  "remove": "the long green staff (shaft, spear head and orb)",
+  "reveal": "the hands (still closed in the same grip), the robe and the body",
+  "parts": [
+    {
+      "id": "staff",
+      "region": [
+        [
+          0,
+          0.62
+        ],
+        [
+          0.6,
+          0.6
+        ],
+        [
+          1,
+          0.6
+        ],
+        [
+          1,
+          1
+        ],
+        [
+          0,
+          1
+        ]
+      ],
+      "close": 0.1
+    }
+  ],
+  "changed": 0.1
+}

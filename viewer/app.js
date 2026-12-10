@@ -1,4 +1,5 @@
 import { createHolo, FINISHES, TEXT_MODES } from './holo.js';
+import { BG_ANIM } from './bganim.js';   // per-card background animation presets
 
 // Per-card presets (any card can switch finish / text effect in the panel).
 const DEFAULT_FINISH = {
@@ -8,16 +9,6 @@ const DEFAULT_FINISH = {
   'dark-magician-girl': 'secret',
   'summoned-skull': 'ghost',
   'exodia-the-forbidden-one': 'gold',
-};
-// Background animation: [mode, centerX, centerY, radius] in art-window UV.
-// mode 1 = magic circle spins inside its ring, 2 = nebula/smoke flow, 3 = energy pulse from the centre.
-const BG_ANIM = {
-  'dark-magician': [1, .5, .5, .47],
-  'dark-magician-girl': [1, .5, .5, .47],
-  'blue-eyes-white-dragon': [2, .5, .5, .5],
-  'red-eyes-black-dragon': [3, .5, .45, .75],
-  'summoned-skull': [2, .5, .5, .5],
-  'exodia-the-forbidden-one': [3, .5, .5, .7],
 };
 const finishLabel = id => FINISHES.find(f => f.id === id)?.label ?? '普通';
 

@@ -22,3 +22,17 @@ DEPTH = (
     "silhouette. No outlines, no texture, no shading from lighting, no text."
 )
 PROMPTS["depth"] = DEPTH
+
+# Templated prompts for movable-part rigs (pipeline/parts.py). Fields come from cards/rigs/<slug>.json.
+BODY = (
+    "This is a transparent cutout of {subject}. Remove {remove} completely and reconstruct the parts of {reveal} "
+    "that they were covering, continuing the same colors, line art and shading, so the figure is complete without them. "
+    "Keep the identical canvas, exact original position, scale, pose, colors and line art of everything else. "
+    "Do not redraw, restyle, recenter or crop. Transparent background."
+)
+PART = (
+    "From this transparent cutout of {subject}, extract ONLY {part}. Do not include {exclude}. Reconstruct the portions "
+    "of it that are hidden behind other body parts, in the same style. Keep the identical canvas, exact original position, "
+    "scale, pose, colors and line art. Do not redraw, restyle, recenter or crop. Everything else transparent."
+)
+PART_PROMPTS = {"body": BODY, "part": PART}

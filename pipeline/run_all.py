@@ -1,4 +1,4 @@
-"""Fetch, prepare, split (AI), depth (AI) and local finish masks for each card, then rebuild the gallery index."""
+"""Fetch, prepare, split (AI), depth (AI), local finish masks and movable parts (AI, rigged cards only) for each card, then rebuild the gallery index."""
 import argparse
 from pathlib import Path
 import sys
@@ -10,6 +10,7 @@ from pipeline.common import CARDS, read_json, selected
 from pipeline.depth import depth
 from pipeline.fetch import Fetcher
 from pipeline.fx_masks import fx_masks
+from pipeline.parts import parts
 from pipeline.prepare import prepare
 from pipeline.split import split
 
@@ -25,6 +26,7 @@ def run_all(slugs=(), *, dry_run=False, cards=CARDS):
             if not dry_run:
                 depth(entry, cards)
                 fx_masks(entry, cards)
+            parts(entry, cards=cards, dry_run=dry_run)          # no-op for cards without cards/rigs/<slug>.json
         except (ValueError, RuntimeError, OSError) as exc:
             print(f"{entry['slug']}: {exc}", file=sys.stderr)
             failures.append(entry["slug"])

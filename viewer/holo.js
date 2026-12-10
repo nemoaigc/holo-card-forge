@@ -3,6 +3,10 @@
 // spring inertia, may pop out) → rarity finish → floating text layer (shadow, spring wobble, intro effects)
 // → particles / light rays → contour glow → glare.
 // Coordinates: p = card UV with y pointing down; textures are uploaded without flipping.
+// Rigged cards (viewer/rigs.js): the monster texture holds the body without its movable parts; each part is
+// warped around its joint and drawn twice — occluded fill behind the body, visible pixels (core) in front.
+import { loadRig } from './rigs.js';
+import { bgUniforms } from './bganim.js';
 
 export const FINISHES = [
   { id: 'common',    label: '普通',        en: 'Common' },
@@ -28,8 +32,10 @@ void main(){ vP = vec2(pos.x*.5+.5, .5-pos.y*.5); gl_Position = vec4(pos,0.,1.);
 
 const FRAG = `precision highp float;
 varying vec2 vP;
-uniform sampler2D uUi, uBg, uMon, uStr, uFx, uText, uDep;
-uniform vec4 uArt, uPop, uTouch, uBgAnim;
+uniform sampler2D uUi, uBg, uMon, uStr, uFx, uText, uDep, uPartTex, uPartCore;
+uniform float uParts, uArtAsp, uHasCore;
+uniform vec4 uPA[4], uPB[4], uPC[4], uPD[4], uPR[4], uPE[4];
+uniform vec4 uArt, uPop, uTouch, uBgAnim, uBgA2, uBgA3, uBgA4;
 uniform vec2 uEye, uMonEye, uTextEye, uPx;
 uniform float uAspect, uDepth, uGlow, uFoil, uBgPar, uFinish, uTime, uRadius;
 uniform float uIntro, uTextMode, uTextFloat, uAnim, uHasText, uHasDepth, uBgSpeed;
@@ -58,25 +64,56 @@ float roundedCard(vec2 p){
 bool is(float id){ return abs(uFinish - id) < .5; }
 bool mode(float id){ return abs(uTextMode - id) < .5; }
 
-// ---------- background: deep plane + per-card animation ----------
+// ---------- background: deep plane + per-card animation (viewer/bganim.js) ----------
 vec2 bgUV(vec2 a){
   float zoom = 1.05 + .15*uBgPar;
-  vec2 b = (a - .5)/zoom + .5 - uEye*.075*uBgPar;
-  if (uAnim > .5) {
-    float t = uTime*uBgSpeed;
-    vec2 c = uBgAnim.yz; float R = uBgAnim.w;
-    if (abs(uBgAnim.x - 1.) < .5) {            // spin: magic circle turns inside its ring
-      vec2 q = b - c;
-      float k = 1. - smoothstep(R*.93, R, length(q));
-      b = c + rot(q, t*.12*k);
-    } else if (abs(uBgAnim.x - 2.) < .5) {     // flow: nebula / smoke churn
-      b += vec2(sin(b.y*7. + t*.9) + .5*sin(b.y*13. - t*.6), cos(b.x*6. + t*.7) + .5*cos(b.x*11. + t*.5))*.0045;
-    } else if (abs(uBgAnim.x - 3.) < .5) {     // pulse: energy ripples from the centre
-      vec2 q = b - c; float r = length(q) + 1e-5;
-      b += q/r*sin(r*28. - t*2.4)*.004*(1. - smoothstep(0., R, r));
-    }
+  return (a - .5)/zoom + .5 - uEye*.075*uBgPar;
+}
+vec3 bgTex(vec2 b){ return texture2D(uBg, clamp(b, 0., 1.)).rgb; }
+float edgeFade(vec2 b, float w){ vec2 e = min(b, 1. - b); return smoothstep(0., w, min(e.x, e.y)); }
+// Two-phase flow map: content streams along d (UV per cycle) without ever accumulating distortion.
+vec3 flowTex(vec2 b, vec2 d, float ph){
+  float f1 = fract(ph), f2 = fract(ph + .5), w1 = 1. - abs(2.*f1 - 1.);
+  return bgTex(b - d*(f1 - .5))*w1 + bgTex(b - d*(f2 - .5))*(1. - w1);
+}
+vec3 bgColor(vec2 a){
+  vec2 b = bgUV(a);
+  if (uAnim < .5 || uBgAnim.x < .5) return bgTex(b);
+  float t = uTime*uBgSpeed;
+  vec2 asp = vec2(1., uArtAsp), c = uBgAnim.yz;
+  if (abs(uBgAnim.x - 1.) < .5) {                       // ring: disc spins, lettered ring rocks
+    vec2 q = (b - c)*asp; float r = length(q);
+    float rIn = uBgA2.x, rOut = uBgAnim.w, band = .004;
+    vec3 st = bgTex(b);
+    if (r > rOut + band) return st;
+    float wIn = 1. - smoothstep(rIn - band, rIn + band, r);
+    float wR = (1. - wIn)*(1. - smoothstep(rOut - band, rOut + band, r));
+    vec2 sIn = c + rot(q, -t*uBgA2.y)/asp;
+    // The rock tapers off where the window/texture cuts the ring, so no outside texel is ever needed there.
+    vec2 sR = c + rot(q, -uBgA2.z*sin(6.28318*uBgA2.w*t)*edgeFade(b, .12))/asp;
+    vec3 ring = mix(st, bgTex(sR), edgeFade(sR, .004));
+    return st*(1. - wIn - wR) + bgTex(sIn)*wIn + ring*wR;
   }
-  return b;
+  if (abs(uBgAnim.x - 2.) < .5) {                       // flow: nebula / smoke
+    vec2 d = normalize(uBgAnim.yz + (vec2(vnoise(b*2.5 + 3.1 + t*.02), vnoise(b*2.5 + 9.7 - t*.02)) - .5)*2.*uBgA2.y);
+    float k = uBgAnim.w*edgeFade(b, .06);
+    if (uBgA3.z > 0.) k *= smoothstep(uBgA3.z*.9, uBgA3.z*1.12, length((b - uBgA3.xy)*asp));
+    if (uBgA4.z > 0.) k *= smoothstep(uBgA4.z*.9, uBgA4.z*1.12, length((b - uBgA4.xy)*asp));
+    return flowTex(b, d*k/asp, uBgA2.x*t + vnoise(b*4.)*.6);
+  }
+  vec2 q = (b - c)*asp; float r = length(q);
+  if (abs(uBgAnim.x - 3.) < .5) {                       // radial: energy streams out of the centre
+    float k = uBgA2.x*smoothstep(0., .12, r)*edgeFade(b, .06);
+    vec3 col = flowTex(b, q/max(r, 1e-4)*k/asp, uBgA2.y*t + vnoise(b*5.)*.5);
+    float front = fract(t*.18)*uBgAnim.w;
+    float wave = exp(-pow((r - front)/.07, 2.))*(1. - front/uBgAnim.w);
+    return col*(1. + uBgA2.z*wave*2.5);
+  }
+  vec3 col = bgTex(b);                                  // glow: rings light up the green energy only
+  float green = clamp((col.g - max(col.r, col.b))*4., 0., 1.);
+  float front = fract(t*uBgA2.y*.5)*uBgAnim.w;
+  float wave = exp(-pow((r - front)/.06, 2.))*(1. - front/uBgAnim.w);
+  return col + col*green*uBgA2.x*(wave*1.6 + .15*(.5 + .5*sin(t*1.7)));
 }
 
 // ---------- monster: anchored parallax, breathing, sway, depth ----------
@@ -109,10 +146,51 @@ vec2 monUV(vec2 a){
   }
   return m;
 }
+// ---------- rigged parts ----------
+vec2 partSrc(vec2 m, vec4 PA, vec4 PB, vec4 PC, vec4 PD){
+  vec2 piv = PB.xy, asp = vec2(1., uArtAsp);
+  vec2 q = (m - piv - PB.zw)*asp;
+  float th = PC.x + PC.y*smoothstep(0., 1., length(q)/PC.z);
+  q = rot(q, -th);
+  q = vec2(PA.x*q.x + PA.y*q.y, PA.z*q.x + PA.w*q.y);
+  vec2 src = piv + q/asp;
+  float pw = PC.w, w = 1.;                                  // stay pinned where the window cuts the part
+  w *= 1. - PD.x*(1. - smoothstep(0., pw, m.x));
+  w *= 1. - PD.y*(1. - smoothstep(0., pw, m.y));
+  w *= 1. - PD.z*(1. - smoothstep(0., pw, 1. - m.x));
+  w *= 1. - PD.w*(1. - smoothstep(0., pw, 1. - m.y));
+  return mix(m, src, w);
+}
+// Premultiplied monster colour at art UV a; sm = where to read the structure lines (follows the moving parts).
+vec4 monster(vec2 a, out vec2 sm){
+  vec2 m = monUV(a);
+  sm = m;
+  vec4 body = texture2D(uMon, clamp(m, 0., 1.));
+  body.a *= inside01(m);
+  body.rgb *= body.a;
+  if (uParts < .5) return body;
+  vec4 back = vec4(0.), front = vec4(0.);
+  for (int i = 0; i < 4; i++) {
+    if (float(i) >= uParts) break;
+    vec2 s = partSrc(m, uPA[i], uPB[i], uPC[i], uPD[i]);
+    vec4 e = uPE[i];
+    vec2 lu = (s - e.xy)/(e.zw - e.xy);
+    float ok = inside01(lu);
+    vec2 t = mix(uPR[i].xy, uPR[i].zw, clamp(lu, 0., 1.));
+    vec4 c = texture2D(uPartTex, t)*ok;
+    c.rgb *= c.a;
+    float k = uHasCore > .5 ? texture2D(uPartCore, t).r : 1.;
+    front += c*k*(1. - front.a);
+    back += c*(1. - k)*(1. - back.a);
+    sm = mix(sm, s, step(.5, c.a*k));
+  }
+  return front + (body + back*(1. - body.a))*(1. - front.a);
+}
 float artLum(vec2 a){
-  vec4 m = texture2D(uMon, clamp(monUV(a), 0., 1.));
-  vec3 b = texture2D(uBg, clamp(bgUV(a), 0., 1.)).rgb;
-  return dot(mix(b, m.rgb, m.a), LUMA);
+  vec2 sm;
+  vec4 m = monster(a, sm);
+  vec3 b = bgColor(a);
+  return dot(b*(1. - m.a) + m.rgb, LUMA);
 }
 
 // ---------- foil helpers ----------
@@ -155,10 +233,10 @@ void main(){
   vec2 a = (p - uArt.xy)/aSize;
   float inArt = inside01(a);
 
-  vec3 bg = texture2D(uBg, clamp(bgUV(a), 0., 1.)).rgb;
-  vec2 m = monUV(a);
-  vec4 mon = texture2D(uMon, clamp(m, 0., 1.));
-  mon.a *= inside01(m);
+  vec3 bg = bgColor(a);
+  vec2 m;
+  vec4 mon = monster(a, m);
+  mon.rgb /= max(mon.a, 1e-4);
   float allowed = uDepth > 0. ? max(inArt, rectMask(p, uPop, .012)) : inArt;
   mon.a *= allowed;
   vec4 ui = texture2D(uUi, p);
@@ -393,8 +471,18 @@ export async function createHolo(canvas, base, card) {
   const hasText = Boolean(L.text && L.ui_clean);
   const sources = [hasText ? L.ui_clean : L.ui, L.background, L.monster, L.structure, L.fx, L.text, L.depth];
   const samplers = ['uUi', 'uBg', 'uMon', 'uStr', 'uFx', 'uText', 'uDep'];
-  const imgs = await Promise.all(sources.map(s => s ? loadImage(base + s) : null));
-  const touch = edgeTouch(imgs[2]);
+  const [imgs, rig] = await Promise.all([
+    Promise.all(sources.map(s => s ? loadImage(base + s) : null)),
+    loadRig(card.slug, base, card).catch(err => { console.warn('rig disabled:', err); return null; }),
+  ]);
+  const touch = edgeTouch(imgs[2]);                 // anchoring follows the full monster silhouette
+  const units = gl.getParameter(gl.MAX_TEXTURE_IMAGE_UNITS);
+  if (rig) {
+    imgs[2] = rig.body;
+    samplers.push('uPartTex');
+    imgs.push(rig.color);
+    if (units >= 9) { samplers.push('uPartCore'); imgs.push(rig.core); }
+  }
   imgs.forEach((img, i) => {
     const t = gl.createTexture();
     gl.activeTexture(gl.TEXTURE0 + i);
@@ -419,6 +507,15 @@ export async function createHolo(canvas, base, card) {
   gl.uniform1f(U('uRadius'), .032);
   gl.uniform1f(U('uHasText'), hasText ? 1 : 0);
   gl.uniform1f(U('uHasDepth'), L.depth ? 1 : 0);
+  gl.uniform1f(U('uHasCore'), rig && units >= 9 ? 1 : 0);
+  gl.uniform1f(U('uParts'), 0);
+  gl.uniform1f(U('uArtAsp'), card.art_rect[3]/card.art_rect[2]);
+  function setRig(t, anim) {
+    const r = rig.uniforms(t, anim);
+    gl.uniform1f(U('uParts'), r.count);
+    gl.uniform1f(U('uArtAsp'), r.asp);
+    for (const k of ['A', 'B', 'C', 'D', 'R', 'E']) gl.uniform4fv(U(`uP${k}`), new Float32Array(r[k]));
+  }
 
   function resize() {
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -429,7 +526,7 @@ export async function createHolo(canvas, base, card) {
   }
 
   return {
-    touch, hasText,
+    touch, hasText, rig: rig ? rig.parts.map(p => p.id) : [],
     render(s) {
       resize();
       gl.uniform2f(U('uEye'), s.eye[0], s.eye[1]);
@@ -445,8 +542,10 @@ export async function createHolo(canvas, base, card) {
       gl.uniform1f(U('uTextMode'), s.textMode);
       gl.uniform1f(U('uTextFloat'), s.textFloat);
       gl.uniform1f(U('uAnim'), s.anim ? 1 : 0);
-      gl.uniform4f(U('uBgAnim'), ...s.bgAnim);
+      const bga = Array.isArray(s.bgAnim) ? [s.bgAnim, [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]] : bgUniforms(s.bgAnim);
+      ['uBgAnim', 'uBgA2', 'uBgA3', 'uBgA4'].forEach((n, i) => gl.uniform4f(U(n), ...bga[i]));
       gl.uniform1f(U('uBgSpeed'), s.bgSpeed);
+      if (rig) setRig(s.time, s.anim);
       gl.clearColor(0, 0, 0, 0);
       gl.clear(gl.COLOR_BUFFER_BIT);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);

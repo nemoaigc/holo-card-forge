@@ -1,0 +1,9 @@
+{
+  "subject": "a white dragon",
+  "remove": "both wings (wing bones and membranes)",
+  "reveal": "the body, neck, head, arms, legs and tail",
+  "parts": [
+    {"id": "wing_l", "region": [[0, 0], [0.5, 0], [0.5, 0.42], [0.42, 0.58], [0.3, 0.68], [0, 0.68]]},
+    {"id": "wing_r", "region": [[0.5, 0], [1, 0], [1, 0.65], [0.6, 0.65], [0.5, 0.42]]}
+  ]
+}

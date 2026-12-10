@@ -58,6 +58,7 @@ viewer/                        静态网页查看器 + 卡册（Cursor 负责）
 | `pipeline/prepare.py [slug…]` | 规范化 → 检测 art_rect（自动 + manifest 覆盖）→ 写 art.png、ui.png、pop_rect、review/rect.png 叠框图 |
 | `pipeline/nb3.py` | NB3 客户端：读 `.env` 的 `GEMINI_API_KEY`（**绝不打印/写入任何产物**）；模型名 env `NB3_MODEL`，默认 `gemini-nano-banana-3`；REST `generateContent`；请求级缓存；`--dry-run` 只打印请求摘要 |
 | `pipeline/split.py [slug…]` | 生成 background / monster / structure → 还原到 aw×ah → 对齐校验 → 写 layers/ 与 review/ |
+| `pipeline/parts.py [slug…]` | 按 `cards/rigs/<slug>.json` 拆出 body + 可动部件（见下文"可动部件"），无 rig 的卡跳过 |
 | `pipeline/build_index.py` | 生成 cards/jobs/index.json |
 | `pipeline/run_all.py` | 依次执行以上步骤；任何一步失败只影响该卡 |
 
@@ -89,6 +90,31 @@ viewer/                        静态网页查看器 + 卡册（Cursor 负责）
   wing membranes, folds of cloth). Everything outside the creature is pure black. Identical canvas, position, scale and
   silhouette. No outlines, no texture, no shading from lighting, no text.
 
+### 可动部件（`pipeline/parts.py`，每卡 1 次 NB3 调用）
+
+每张卡一份 rig 配置 `cards/rigs/<slug>.json`（入库）：`subject` / `remove` / `reveal` 填进 body 模板；`parts` 最多 4 个，
+每个 `{id, region: art UV 多边形, close?, keep_colors?, fill?: "local"|"nb3", part?, exclude?}`；可选 `changed`（颜色差阈值，默认 0.22）。
+
+1. **body**（NB3，TRANSPARENT，透明填充而非镜像填充）：从 monster.png 去掉活动部件并补全被遮挡的身体 → `layers/parts/body_raw.png`。
+2. **部件 = 原 monster 有、body 没有的像素**（alpha 变透明或颜色差 > 阈值），限定在 region 内，开运算去掉轮廓碎屑后用测地重建找回细刺/翼骨，
+   并带上半透明描边。部件可见像素**就是原扫描像素**，不是 AI 重画。
+3. 被遮挡处（爪子挡住的翼膜、手指握住的法杖）：`closing(core, close)` 内、属于怪兽但不属于部件的像素 = holes，用归一化卷积补色
+   （`fill: "nb3"` 时改用 part 模板抽取的结果）。渲染时 holes 画在身体**后面**，core 画在身体**前面**，静止时逐像素还原 monster。
+4. `layers/parts/body.png` = 原 monster（部件之外）叠在 NB3 补全身体之上；`<id>.png`（RGBA，含 holes）+ `<id>_core.png`（L，前景权重）。
+5. 校验：`body_mae` = NB3 body 在部件之外与 monster 的预乘 RGB 差（> 0.12 → `parts.status = needs_review`）；`rest_mae` = 静止姿态重组 vs monster；
+   `review/parts.jpg` 依次为 monster / NB3 body / 最终 body / 各部件（洋红 = 被遮挡补色区）/ 重组误差 ×4。
+6. card.json 增加 `parts: {status, body, items: [{id, image, core, bbox}], review}`；安全拒绝记 `parts.status = refused`，不改写 prompt。
+
+模板（`{…}` 由 rig 填充，`pipeline/prompts.py` 的 `PART_PROMPTS`）：
+
+- **body**：This is a transparent cutout of {subject}. Remove {remove} completely and reconstruct the parts of {reveal} that they
+  were covering, continuing the same colors, line art and shading, so the figure is complete without them. Keep the
+  identical canvas, exact original position, scale, pose, colors and line art of everything else. Do not redraw,
+  restyle, recenter or crop. Transparent background.
+- **part**：From this transparent cutout of {subject}, extract ONLY {part}. Do not include {exclude}. Reconstruct the portions of
+  it that are hidden behind other body parts, in the same style. Keep the identical canvas, exact original position,
+  scale, pose, colors and line art. Do not redraw, restyle, recenter or crop. Everything else transparent.
+
 ### 本地派生图层（无 AI 调用，`pipeline/fx_masks.py`）
 
 | 文件 | 内容 |
@@ -117,7 +143,14 @@ viewer/                        静态网页查看器 + 卡册（Cursor 负责）
 
 - **怪兽**：`depth.png` 三次迭代视差（白=近，近处位移大）；以胸口为中心、按深度加权的呼吸；离躯干越远摆动越大的末端飘动；
   阻尼弹簧惯性（`uMonEye`）。被卡图窗口截断的边缘始终锚定。
-- **背景**：每卡预设 `BG_ANIM = [mode, cx, cy, r]`（卡图窗口 UV）：1 魔法阵在圆内旋转（边缘羽化）、2 星云/烟雾流动、3 中心能量脉动。
+- **可动部件**（`viewer/rigs.js`）：有 `card.parts` 且 `RIGS[slug]` 有动作预设的卡，monster 纹理换成去掉部件的 body，部件打包成两张图集
+  （颜色 + 前景权重）。每个部件绕关节 `pivot` 做旋转（根部 `rot` + 末端滞后 `tip`/`lag`，翅膀会弯而不是像木板一样摆）、沿轴缩放（扑翼透视）、
+  位移；被窗口截断的边（`pins`，默认取部件 alpha 触边）附近位移衰减为 0。部件在深度视差/呼吸/弹簧惯性之后采样，因此与它们兼容；
+  轮廓辉光跟随部件。纹理单元 < 9 时退化为部件全部画在身体前面。没有部件的卡渲染与之前完全相同。
+- **背景**（`viewer/bganim.js` 的 `BG_ANIM`，所有模式都有界，时间再长也不会累积扭曲）：`ring` 魔法阵（内盘持续转、文字环来回摆，分界正好落在
+  从 background.png 拟合出的金色圆线上，旋转不变所以无缝；按等比像素空间旋转；靠近纹理裁切处摆幅渐弱）/ `flow` 星云烟雾（双相位
+  flow map，边缘与 `protect` 圆盘内不流动，行星保持形状）/ `radial` 能量从中心外涌（同上 + 亮度波）/ `glow` 不做几何变形，只让绿色能量线
+  随光环发亮（艾克佐迪亚的补全网格经不起扭曲）。
 - **文字层**：有 `text.png` + `ui_clean.png` 时启用。文字浮在卡面上方（视差 + 投影），用欠阻尼弹簧（`uTextEye`）实现转动时的
   滞后—过冲—回弹；卡名的工艺烫字在文字层上着色，并带暗色衬底保证可读。入场特效（打开、翻回正面、"重播入场"时触发）：
   浮起 / 魔法书（逐行显形，金色燃字后落成墨迹 + 光尘）/ 符文燃烧（噪声溶解 + 余烬）/ 悬浮咒文（持续波动 + 粒子）/
@@ -130,7 +163,7 @@ viewer/                        静态网页查看器 + 卡册（Cursor 负责）
 "仅图层/关闭特效"检查模式（验收用）。
 
 卡册（`viewer/index.html`）：读 `cards/jobs/index.json`，网格展示 6 张卡的静态缩略（ui+monster+background 合成），点击进入详情。
-本地预览：仓库根目录 `python3 -m http.server 8795 --bind 127.0.0.1`，打开 `http://127.0.0.1:8795/viewer/`。
+本地预览：`python3 pipeline/serve.py`（白名单静态服务；不要在仓库根目录起 `http.server`，会暴露 `.env`），打开 `http://127.0.0.1:8795/viewer/`。
 
 ## 验收清单（视觉 QA）
 

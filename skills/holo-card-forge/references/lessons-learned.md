@@ -22,6 +22,10 @@ Each entry: what happened → why → what we do now.
 - bbox-based alignment checks can false-alarm when the background inpainting changes areas the monster never covered
   (e.g. a magic-circle ring that was correctly excluded). Review, then record `manual_review` with the reason.
 
+- **Asking NB3 to extract a single part is unreliable** (left wing came with a forearm, right wing only half). Asking it to
+  *remove* the parts and reconstruct the body is clean → derive the parts locally as monster − body.
+- Pad transparent cutouts with transparency, not mirroring: a mirrored limb at the padding edge confuses "remove X".
+
 ## Detection & masks
 - Relative saturation `(max-min)/max` explodes on dark pixels → black ink was classified as "colourful". Use absolute
   chroma `max-min` for ink vs. coloured medallions.
@@ -42,6 +46,18 @@ Each entry: what happened → why → what we do now.
 - `DeviceOrientationEvent` needs a secure context; detect "no events within 1.5 s" instead of claiming motion is on.
 - A plain `python -m http.server` at the repo root exposes `.env`. Use `pipeline/serve.py` (whitelist).
 - `translateZ` of the metallic edge must sit between front and back faces or it covers the card back when flipped.
+
+- Rotating a background in UV space of a non-square window stretches it (circles become ellipses), and a feathered
+  rotation (`angle × falloff`) shears more every second — after a minute the magic-circle lettering was concentric
+  streaks. Rotate in isotropic pixel space, keep motions bounded (rock, flow maps), and put boundaries on
+  rotation-invariant features (the circle's own gold border lines).
+- A global sine wobble on a background makes rigid objects (planets, moons, signatures) ripple; use a flow map with
+  protected discs and fade it near the texture edge.
+- Blur-threshold morphology is fine for slivers but a closing with a large radius erases thin structures (a staff);
+  use real min/max filters at reduced scale.
+- Opening a mask also removes thin wing bones and spikes that must move with the wing → reconstruct geodesically
+  from the opened mask.
+- GLSL ES 1.0 only allows loop indices into uniform arrays at the call site — pass `uP[i]` values into helpers.
 
 ## Process
 - Dispatching sub-agents (Cursor/Antigravity/Codex) for the renderer produced work far from the target; the renderer
