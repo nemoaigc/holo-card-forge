@@ -15,8 +15,8 @@ const SPRING = {
   arm1: [3.4, .42], arm2: [4.2, .36],
   tail1: [2.2, .34], tail2: [2.0, .28, .22], tail3: [1.8, .24, .3],
   leg_b: [2.6, .4], leg_b2: [2.6, .32, .15], leg_f: [3, .4],
-  l_arm: [2.8, .48], l_up: [2.6, .3, .18], l_mid: [2.4, .28, .22], l_low: [2.2, .26, .26],
-  r_arm: [2.8, .48], r_up: [2.6, .3, .18], r_mid: [2.4, .28, .22], r_low: [2.2, .26, .26],
+  l_arm: [2.6, .5], l_fore: [3, .45, .06], l_up: [2.8, .34, .09], l_up2: [2.6, .3, .11], l_mid: [2.6, .32, .1], l_low: [2.4, .3, .12],
+  r_arm: [2.6, .5], r_fore: [3, .45, .06], r_up: [2.8, .34, .09], r_up2: [2.6, .3, .11], r_mid: [2.6, .32, .1], r_low: [2.4, .3, .12],
 };
 
 export function rng(seed) {
@@ -87,10 +87,12 @@ const ACTIONS = {
     for (let i = 0; i < n; i++) {
       const t0 = .1 + i * T, up = t0 + T * .55, dn = t0 + T;
       const a = A * (1 - i * .08);
-      L('l_arm.rz', [up, -.3 * a, 'io']); L('l_arm.rz', [dn, .2 * a, 'out']);
-      L('r_arm.rz', [up, .3 * a, 'io']); L('r_arm.rz', [dn, -.2 * a, 'out']);
-      L('l_arm.ry', [up, -.3 * a, 'io']); L('l_arm.ry', [dn, .45 * a, 'out']);
-      L('r_arm.ry', [up, .3 * a, 'io']); L('r_arm.ry', [dn, -.45 * a, 'out']);
+      L('l_arm.rz', [up, -.4 * a, 'io']); L('l_arm.rz', [dn, .3 * a, 'out']);
+      L('r_arm.rz', [up, .4 * a, 'io']); L('r_arm.rz', [dn, -.3 * a, 'out']);
+      L('l_fore.rz', [up, -.14 * a, 'io']); L('l_fore.rz', [dn, .16 * a, 'out']);
+      L('r_fore.rz', [up, .14 * a, 'io']); L('r_fore.rz', [dn, -.16 * a, 'out']);
+      L('l_arm.ry', [up, -.25 * a, 'io']); L('l_arm.ry', [dn, .4 * a, 'out']);
+      L('r_arm.ry', [up, .25 * a, 'io']); L('r_arm.ry', [dn, -.4 * a, 'out']);
       L('root.ty', [up, -.03 * a, 'io']); L('root.ty', [dn + .08, .05 * a, 'out']);
       L('chest.rx', [up, -.05 * a]); L('chest.rx', [dn, .06 * a, 'out']);
       imp.push([up + T * .2, 'root.ty', .25 * a]);
@@ -118,6 +120,31 @@ const ACTIONS = {
       'r_arm.rz': [[0, 0], [s, .2 * A, 'in'], [h, -.15 * A, 'out'], [d, 0]],
       'tail1.ry': [[0, 0], [h, -.3 * A, 'out'], [d, 0]],
     }, glow: [[0, 0], [h, .8, 'out'], [e, .5], [d, 0]], shake: [[h, .8 * A]] };
+  },
+  // out of the window: crouch, one big downstroke to take off, two more beats while gliding forward
+  summon(r, A) {
+    const c = .35, t1 = c + .28, keys = {};
+    const L = (k, ...v) => (keys[k] ||= [[0, 0]]).push(...v);
+    L('root.ty', [c, -.05, 'in'], [t1, .08, 'out'], [t1 + .6, .02], [2.2, 0]);
+    L('root.rx', [c, -.12, 'in'], [t1, .1, 'out'], [2.2, 0]);
+    L('neck1.rx', [c, -.12, 'in'], [t1 + .1, .15, 'out'], [2.2, 0]);
+    for (const [arm, fore, sg] of [['l_arm', 'l_fore', -1], ['r_arm', 'r_fore', 1]]) {
+      L(`${arm}.rz`, [c, .4 * sg, 'in'], [t1, -.35 * sg, 'out'], [t1 + .35, .3 * sg], [t1 + .6, -.25 * sg, 'out'], [t1 + .95, .2 * sg], [t1 + 1.2, -.12 * sg, 'out'], [2.2, 0]);
+      L(`${fore}.rz`, [c, .15 * sg, 'in'], [t1, -.15 * sg, 'out'], [t1 + .35, .1 * sg], [t1 + .6, -.1 * sg, 'out'], [2.2, 0]);
+      L(`${arm}.ry`, [c, .3 * sg, 'in'], [t1, -.45 * sg, 'out'], [t1 + .35, .15 * sg], [t1 + .6, -.3 * sg, 'out'], [t1 + .95, .05 * sg], [2.2, 0]);
+    }
+    return { dur: 2.3, keys, glow: [[0, 0], [t1, .7, 'out'], [2.2, 0]], shake: [[t1, .5]], impulses: [[t1, 'root.tz', 1.2]] };
+  },
+  recall(r, A) {
+    const keys = {};
+    const L = (k, ...v) => (keys[k] ||= [[0, 0]]).push(...v);
+    for (const [arm, fore, sg] of [['l_arm', 'l_fore', -1], ['r_arm', 'r_fore', 1]]) {
+      L(`${arm}.rz`, [.3, .45 * sg, 'out'], [.9, .3 * sg], [1.5, 0, 'io']);       // wings fold up while it flies back
+      L(`${arm}.ry`, [.3, .5 * sg, 'out'], [.9, .3 * sg], [1.5, 0, 'io']);
+      L(`${fore}.rz`, [.3, .4 * sg, 'out'], [1.5, 0, 'io']);
+    }
+    L('root.rx', [.3, .1, 'out'], [1.5, 0]);
+    return { dur: 1.6, keys };
   },
   tail(r, A) {
     const w = .3 + r() * .15, s = w + .16, d = s + 1.4, dir = r() < .5 ? 1 : -1;
@@ -149,7 +176,7 @@ const ACTIONS = {
     }, shake: [[s, .25 * A]] };
   },
 };
-const WEIGHTS = { roar: 2, flap: 3, tail: 2, look: 2.5, claw: 1.5 };
+const WEIGHTS = { roar: 2, flap: 3.5, tail: 2, look: 2.5, claw: 1.5, lunge: 1 };
 
 export class Motion {
   constructor(skel, seed = 1, opts = {}) {
@@ -172,6 +199,7 @@ export class Motion {
     }
     this.log = [];
     this.auto = opts.auto ?? true;
+    this.mode = 'in';               // 'in': resting in the art window, as printed; 'out': summoned in front of the card
   }
 
   trigger(name, A = .8 + this.r() * .45, speed = .85 + this.r() * .3) {
@@ -186,7 +214,7 @@ export class Motion {
   busy() { return this.active.some(x => !x.a.overlay); }
 
   schedule() {
-    if (!this.auto) return;
+    if (!this.auto || this.mode !== 'out') return;
     if (this.t >= this.next && !this.busy()) {
       const names = Object.keys(WEIGHTS).filter(n => n !== this.last && n !== 'look');
       let sum = names.reduce((s, n) => s + WEIGHTS[n], 0), pick = this.r() * sum, name = names[0];
@@ -200,11 +228,19 @@ export class Motion {
     }
   }
 
-  poke() {                          // hover / click: burst out of the card
-    if (this.active.some(x => x.name === 'lunge')) return;
-    this.active = this.active.filter(x => x.a.overlay);
-    this.trigger('lunge', 1 + this.r() * .2, 1);
-    this.next = this.t + 3.2 + this.r() * 1.5;
+  poke() { this.toggle(); }         // click: summon out of the window / call back in
+
+  toggle() {
+    this.active = [];
+    if (this.mode === 'in') {
+      this.mode = 'out';
+      this.trigger('summon', 1, 1);
+      this.next = this.t + 2.8 + this.r() * 1.2;
+      this.nextLook = this.t + 3 + this.r() * 2;
+    } else {
+      this.mode = 'in';
+      this.trigger('recall', 1, 1);
+    }
   }
 
   step(dt) {
@@ -219,17 +255,25 @@ export class Motion {
     const t = this.t, S = this.s, n = this.noise;
     // idle targets: hover bob, breathing, a slow drifting gaze; amplitudes wander too
     for (const id in S) S[id].tgt.fill(0);
+    const out = this.mode === 'out';
+    this.k = (this.k ?? 0) + ((out ? 1 : 0) - (this.k ?? 0)) * Math.min(1, dt * 1.5);    // idle amplitude: calm in the card
+    const K = .2 + .8 * this.k;
+    if (out) {                      // hovering in front of the card, a little higher, chest toward the viewer
+      S.root.tgt[5] += .95; S.root.tgt[4] += .16; S.root.tgt[0] += .06;
+      S.l_arm.tgt[1] += .12; S.r_arm.tgt[1] -= .12;
+    }
     const bob = n[4](t * .35 + 3);
-    S.root.tgt[4] = .018 * Math.sin(t * 2.3 + bob * 2) + .012 * bob;
-    S.root.tgt[0] = .03 * n[0](t * .2); S.root.tgt[1] = .05 * n[1](t * .17);
-    S.chest.tgt[0] = .02 * Math.sin(t * 1.9);
-    S.neck1.tgt[0] = .05 * n[2](t * .3 + 5); S.neck2.tgt[1] = .08 * n[3](t * .25 + 9);
-    S.head.tgt[0] = .05 * n[5](t * .4 + 1); S.head.tgt[2] = .04 * n[2](t * .33 + 20);
-    const hover = Math.sin(t * 2.3 + bob * 2);
-    S.l_arm.tgt[2] = -.05 * hover; S.r_arm.tgt[2] = .05 * hover;
-    S.l_arm.tgt[1] = .06 * hover; S.r_arm.tgt[1] = -.06 * hover;
-    S.tail1.tgt[2] = .06 * n[1](t * .3 + 11); S.tail1.tgt[1] = .1 * n[3](t * .23 + 2);
-    if (this.pointer) { S.head.tgt[1] += this.pointer[0] * .25; S.neck2.tgt[0] += -this.pointer[1] * .12; }
+    S.root.tgt[4] += K * (.025 * Math.sin(t * 2.3 + bob * 2) + .012 * bob);
+    S.root.tgt[0] += K * .03 * n[0](t * .2); S.root.tgt[1] += K * .06 * n[1](t * .17);
+    S.chest.tgt[0] += .02 * Math.sin(t * 1.9);
+    S.neck1.tgt[0] += K * .05 * n[2](t * .3 + 5); S.neck2.tgt[1] += K * .08 * n[3](t * .25 + 9);
+    S.head.tgt[0] += K * .05 * n[5](t * .4 + 1); S.head.tgt[2] += K * .04 * n[2](t * .33 + 20);
+    const hover = Math.sin(t * 2.3 + bob * 2);       // hovering = slow wingbeats in step with the bob
+    S.l_arm.tgt[2] += -.16 * K * hover; S.r_arm.tgt[2] += .16 * K * hover;
+    S.l_arm.tgt[1] += .2 * K * hover; S.r_arm.tgt[1] += -.2 * K * hover;
+    S.l_fore.tgt[2] += -.08 * K * hover; S.r_fore.tgt[2] += .08 * K * hover;
+    S.tail1.tgt[2] += K * .08 * n[1](t * .3 + 11); S.tail1.tgt[1] += K * .14 * n[3](t * .23 + 2);
+    if (this.pointer && out) { S.head.tgt[1] += this.pointer[0] * .25; S.neck2.tgt[0] += -this.pointer[1] * .12; }
     // actions
     let glow = 0;
     this.active = this.active.filter(act => {
@@ -260,7 +304,7 @@ export class Motion {
         const pv = S[b.p.id].v;
         st.tgt[0] -= st.drag * pv[0]; st.tgt[1] -= st.drag * pv[1]; st.tgt[2] -= st.drag * pv[2];
       }
-      if (b.id === 'tail1' || b.id === 'l_up' || b.id === 'r_up') {     // inertia from the body's own travel
+      if (b.id === 'tail1' || b.id === 'l_up' || b.id === 'r_up' || b.id === 'l_mid' || b.id === 'r_mid') {   // inertia from the body's travel
         st.tgt[0] -= .5 * S.root.v[4] + .3 * S.root.v[5];
       }
       for (let c = 0; c < 6; c++) {

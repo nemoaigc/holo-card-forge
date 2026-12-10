@@ -31,11 +31,13 @@ JOBS = CARDS / "jobs"
 # Polygons in art-window pixels. "grow" is the extra band (px) the plane keeps under the plane in front of it.
 PLANES = {
     "blue-eyes-white-dragon": [
-        {"id": "wing_far", "src": "parts/wing_r.png"},
-        {"id": "wing_back", "src": "parts/wing_l.png"},
+        {"id": "wing_far", "src": "parts/wing_r.png", "extend": "right"},
+        {"id": "wing_near", "src": "parts/wing_l.png", "extend": "left"},
         {"id": "tail", "src": "parts/body.png",
          "poly": [(0, 740), (350, 735), (440, 805), (445, 955), (335, 995), (330, 1304), (0, 1304)],
          "under": [(0, 700), (420, 700), (530, 800), (530, 980), (380, 1020), (350, 1304), (0, 1304)]},
+        {"id": "leg", "src": "parts/body.png",
+         "poly": [(425, 975), (520, 945), (600, 985), (610, 1250), (415, 1250)]},
         {"id": "torso", "src": "parts/body.png", "rest": True},
         {"id": "neck", "src": "parts/body.png",
          "poly": [(500, 120), (1030, 120), (1030, 445), (775, 435), (752, 560), (555, 575), (538, 425), (495, 385)]},
@@ -109,21 +111,52 @@ def bbox(alpha, pad=8):
     return [max(0, xs.min() - pad), max(0, ys.min() - pad), min(w, xs.max() + 1 + pad), min(h, ys.max() + 1 + pad)]
 
 
-def build(slug, out_dir=None):
+def build(slug, out_dir=None, use_full=True):
     job = JOBS / slug
     L = job / "layers"
     out = Path(out_dir) if out_dir else L / "pixi3d"
     out.mkdir(parents=True, exist_ok=True)
     card = json.loads((job / "card.json").read_text(encoding="utf-8"))
-    depth = np.asarray(Image.open(L / "depth.png").convert("L"), np.float32) / 255
-    size = depth.shape[::-1]
+    art_depth = np.asarray(Image.open(L / "depth.png").convert("L"), np.float32) / 255
+    art_size = art_depth.shape[::-1]
+    # full-character space (pipeline/full_character.py) when it exists: the art window sits at `offset` inside it
+    full = (L / "full" / "full.json")
+    fmeta = json.loads(full.read_text(encoding="utf-8")) if full.exists() and use_full else None
+    size = tuple(fmeta["canvas"]) if fmeta else art_size
+    ox, oy = fmeta["window_offset"] if fmeta else (0, 0)
+    win = np.zeros(size[::-1], np.float32)
+    win[oy:oy + art_size[1], ox:ox + art_size[0]] = 1
+    depth = np.zeros(size[::-1], np.float32)
+    depth[oy:oy + art_size[1], ox:ox + art_size[0]] = art_depth
+    full_img = None
+    if fmeta:
+        full_img = np.asarray(Image.open(L / "full" / "full.png").convert("RGBA"), np.float32)
+
+    def place(path):
+        im = np.zeros(size[::-1] + (4,), np.float32)
+        im[oy:oy + art_size[1], ox:ox + art_size[0]] = np.asarray(Image.open(path).convert("RGBA"), np.float32)
+        return im
+
+    def shift(poly):
+        return [(x + ox, y + oy) for x, y in poly]
+
     planes = PLANES[slug]
-    masks = {p["id"]: poly_mask(size, p["poly"], FEATHER) for p in planes if "poly" in p}
-    unders = {p["id"]: poly_mask(size, p["under"], FEATHER) for p in planes if "under" in p}
+    masks = {p["id"]: poly_mask(size, shift(p["poly"]), FEATHER) for p in planes if "poly" in p}
+    unders = {p["id"]: poly_mask(size, shift(p["under"]), FEATHER) for p in planes if "under" in p}
     order = [p["id"] for p in planes]
-    meta = {"slug": slug, "art": list(size), "planes": []}
+    meta = {"slug": slug, "art": list(art_size), "space": list(size), "offset": [ox, oy], "planes": []}
     for p in planes:
-        img = np.asarray(Image.open(L / p["src"]).convert("RGBA"), np.float32)
+        img = place(L / p["src"])
+        if full_img is not None and p.get("extend"):
+            # generated wing beyond the window: the outpaint outside the window on this side of the body
+            side = np.zeros(size[::-1], bool)
+            cx = ox + art_size[0] // 2
+            if p["extend"] == "left":
+                side[:, :cx] = True
+            else:
+                side[:, cx:] = True
+            take = side & (win < .5) & (full_img[..., 3] > 40)
+            img[take] = full_img[take]
         a = img[..., 3] / 255
         a = np.clip((a - .35) / .3, 0, 1)                     # drop faint sketch remnants of removed parts
         a = np.minimum(a, opened(a, 5))                         # and thin stray strokes
@@ -143,21 +176,28 @@ def build(slug, out_dir=None):
         box = bbox(a)
         x0, y0, x1, y1 = box
         crop = rgba[y0:y1, x0:x1]
-        dcrop = fill_out(depth[y0:y1, x0:x1], a[y0:y1, x0:x1])
+        sel = (a > .5) & (win > .5)
+        mean = float(depth[sel].mean()) if sel.any() else .5
+        # outside the window: continue the depth from just inside the cut, fading to the plane's mean
+        inner = ((win > .5) & (a > .5)).astype(np.float32)
+        wsum = blur(inner, 40)
+        cont = blur(depth * inner, 40) / np.maximum(wsum, 1e-4)
+        k = np.clip(wsum * 6, 0, 1)
+        dfull = np.where(win > .5, depth, cont * k + mean * (1 - k))
+        dcrop = fill_out(dfull[y0:y1, x0:x1], (a * (np.where(win > .5, 1, 0) + (win < .5)))[y0:y1, x0:x1])
         Image.fromarray(crop.astype(np.uint8), "RGBA").save(out / f"{p['id']}.png", optimize=True)
         Image.fromarray(normal_map(plane_height(crop, dcrop), 26.0)).save(out / f"{p['id']}_n.png", optimize=True)
         Image.fromarray((blur(dcrop, 6) * 255).astype(np.uint8)).save(out / f"{p['id']}_d.png")
-        sel = a > .5
-        meta["planes"].append({"id": p["id"], "box": [int(v) for v in box],
-                               "depth_mean": round(float(depth[sel].mean()), 4) if sel.any() else 0})
+        meta["planes"].append({"id": p["id"], "box": [int(v) for v in box], "depth_mean": round(mean, 4)})
     # eye: magenta glint, used as an emissive mask (bloom)
     mon = np.asarray(Image.open(L / "monster.png").convert("RGB"), np.float32)
-    eye = (mon[..., 0] - mon[..., 1] > 45) & (mon[..., 2] - mon[..., 1] > 45) & (masks.get("neck", 1) > .5)
+    neck = masks["neck"][oy:oy + art_size[1], ox:ox + art_size[0]] if "neck" in masks else 1
+    eye = (mon[..., 0] - mon[..., 1] > 45) & (mon[..., 2] - mon[..., 1] > 45) & (neck > .5)
     if eye.any():
         ys, xs = np.nonzero(eye)
         cx, cy = np.median(xs), np.median(ys)
         r = np.hypot(xs - cx, ys - cy)
-        meta["eye"] = [int(cx), int(cy), int(min(24, np.percentile(r, 80) + 6))]
+        meta["eye"] = [int(cx) + ox, int(cy) + oy, int(min(24, np.percentile(r, 80) + 6))]
     # card face with the art window cut out
     ui = Image.open(L / "ui.png").convert("RGBA")
     ax, ay, aw, ah = card["art_rect"]

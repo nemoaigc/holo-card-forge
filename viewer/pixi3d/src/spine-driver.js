@@ -63,8 +63,9 @@ export async function createSpineDriver(job, slug, space, motion) {
       for (const id of ids) {
         const b = sk.findBone(id), r = rest[id];
         const d = wrot(b) - r.r;
-        const pid = motion.skel.byId[id].parent;
-        const pd = pid && rest[pid] ? wrot(sk.findBone(pid)) - rest[pid].r : 0;
+        let pb = motion.skel.byId[id].p;                 // nearest ancestor that Spine also has
+        while (pb && !rest[pb.id]) pb = pb.p;
+        const pd = pb ? wrot(sk.findBone(pb.id)) - rest[pb.id].r : 0;
         let rz = d - pd;
         rz = Math.atan2(Math.sin(rz), Math.cos(rz));
         ext[id].rz = rz;

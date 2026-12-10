@@ -5,7 +5,7 @@ import { BloomEffect } from '@pixi/3d/extras';
 import { Application, Assets, Texture } from 'pixi.js';
 import { foilBit, windowClipBit } from './holo.js';
 import { Motion } from './motion.js';
-import { buildPlane, CARD_W, makeSpace, PLANES, Skeleton, skin } from './rig.js';
+import { buildPlane, CAM_Z, CARD_W, makeSpace, PLANES, Skeleton, skin } from './rig.js';
 
 const Q = new URLSearchParams(location.search);
 const SLUG = Q.get('card') || 'blue-eyes-white-dragon';
@@ -14,6 +14,8 @@ const DIR = `${JOB}layers/pixi3d/`;
 const CAPTURE = Q.has('capture');
 const D = .6;                                  // window recess depth (world units; card width = 2)
 const DEG = Math.PI / 180;
+// share of the painted colour the dragon shows unlit; the rest comes from the lights (keeps the printed tone)
+const DRAGON_SELF = Number(new URLSearchParams(location.search).get('self')) || .1;
 
 const eyeBit = {
   name: 'dragonEye',
@@ -69,7 +71,7 @@ async function main() {
   app.stage.addChild(view);
   const cam = view.camera;
   cam.fov = 28;
-  cam.position.set(0, 0, 7.3);
+  cam.position.set(0, 0, CAM_Z);
   cam.lookAt({ x: 0, y: 0, z: 0 });
 
   const sun = new DirectionalLight({ color: 0xfff3e2, intensity: 2.7, castShadow: true, shadow: { bias: .002, normalBias: .02 } });
@@ -109,24 +111,29 @@ async function main() {
   const skel = new Skeleton(space);
   const motion = new Motion(skel, Number(Q.get('seed')) || (Math.random() * 1e9) | 0);
   const planes = [];
+  const shadowMat = new Material3D({ alphaMode: 'mask', alpha: 0, doubleSided: true });
   for (const p of PLANES) {
     const m = meta.planes.find(x => x.id === p.id);
     const [img, nrm, px, dp] = await Promise.all([tex(`${DIR}${p.id}.png`), tex(`${DIR}${p.id}_n.png`), pixels(`${DIR}${p.id}.png`), pixels(`${DIR}${p.id}_d.png`)]);
     const pl = buildPlane(p, m.box, channel(px, 3), channel(dp, 0), m.depth_mean, space, skel);
     const geometry = new Geometry3D({ positions: Float32Array.from(pl.rest), normals: Float32Array.from(pl.nrm), uvs: pl.uvs, indices: pl.indices, dynamic: true, quantizeNormals: false });
     const isNeck = p.id === 'neck';
+    // 'blend' keeps the painted edges soft (premultiplied, no alpha-test stair-steps); blended surfaces cast no
+    // shadow, so an invisible 'mask' twin on the same geometry casts it (the shadow pass ignores textures anyway)
     const mat = new Material3D({
-      baseColorTexture: img, normalTexture: nrm, normalScale: 1, alphaMode: 'mask', alphaCutoff: .45, doubleSided: true,
-      roughness: p.rough, metallic: .15, emissive: { texture: img, color: 0xffffff, strength: .4 },
+      baseColorTexture: img, normalTexture: nrm, normalScale: .8, alphaMode: 'blend', doubleSided: true,
+      roughness: p.rough, metallic: .1, emissive: { texture: img, color: 0xffffff, strength: DRAGON_SELF },
       extraBits: isNeck ? [foilBit, windowClipBit, eyeBit] : [foilBit, windowClipBit],
     });
+    const caster = new Mesh3D({ geometry, material: shadowMat, castShadow: true, receiveShadow: false });
+    card.addChild(caster);
     mat.data.foilMix = [.34, .33, .33, 1];
     if (isNeck && meta.eye) {
       const [ex, ey, er] = meta.eye, [x0, y0, x1, y1] = m.box;
       mat.data.eye = [(ex - x0) / (x1 - x0), (ey - y0) / (y1 - y0), er / (x1 - x0), 0];
       mat.data.eyeColor = [1.6, .45, 1.8, (y1 - y0) / (x1 - x0)];
     }
-    const mesh = new Mesh3D({ geometry, material: mat, castShadow: true, receiveShadow: true });
+    const mesh = new Mesh3D({ geometry, material: mat, castShadow: false, receiveShadow: true });
     card.addChild(mesh);
     planes.push({ p, pl, geometry, mat, mesh });
   }
@@ -145,7 +152,7 @@ async function main() {
 
   const setFinish = on => {
     faceMat.data.foil = on ? .75 : 0; bgMat.data.foil = on ? .55 : 0;
-    for (const x of planes) x.mat.data.foil = on ? .14 : 0;
+    for (const x of planes) x.mat.data.foil = 0;          // the dragon itself stays clean (foil on frame + art only)
     document.querySelectorAll('[data-finish]').forEach(b => b.setAttribute('aria-pressed', String((b.dataset.finish === 'secret') === on)));
   };
   setFinish(finishOn);
@@ -171,7 +178,6 @@ async function main() {
     motion.pointer = [u, v];
   });
   stage.addEventListener('pointerleave', () => { motion.pointer = null; });
-  stage.addEventListener('pointerenter', e => { if (e.pointerType === 'mouse') motion.poke(); });
   stage.addEventListener('click', () => motion.poke());
 
   const prof = window.__prof = { ms: 0, verts: 0 };
@@ -192,7 +198,7 @@ async function main() {
     prof.ms += (performance.now() - t0 - prof.ms) * .05;
     const eye = neckMat.data.eye;
     if (eye) neckMat.data.eye = [eye[0], eye[1], eye[2], .4 + motion.glow * 3.2];
-    cam.position.set(motion.shake.x * .03, motion.shake.y * .03, 7.3);
+    cam.position.set(motion.shake.x * .03, motion.shake.y * .03, CAM_Z);
     updateClip();
     // the sun drifts a little so the scales keep catching light even when the card is still
     const st = motion.t;

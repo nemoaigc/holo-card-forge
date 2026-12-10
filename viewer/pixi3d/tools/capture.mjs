@@ -1,8 +1,8 @@
 // Review renders for viewer/pixi3d (needs `playwright` or `playwright-core` and a Chromium; not used by the page).
 //
 //   node viewer/pixi3d/tools/capture.mjs frames <outdir> [--spine] [--finish secret|common]   9 s @ 10 fps, rotY −20° → +20° → −20°
-//   node viewer/pixi3d/tools/capture.mjs side <out.png> [--lunge]                              rotY −45°
-//   node viewer/pixi3d/tools/capture.mjs perf [--spine]                                        fps: 2× DPR, then 4× CPU throttle
+//   node viewer/pixi3d/tools/capture.mjs side <out.png> [--summon]                             rotY −45°
+//   node viewer/pixi3d/tools/capture.mjs perf [--spine] [--summoned] [--renderer webgl]                                        fps: 2× DPR, then 4× CPU throttle
 //
 // Env: BASE (default http://127.0.0.1:8796), CHROME (Chromium executable), PLAYWRIGHT (module path).
 import { mkdirSync } from 'node:fs';
@@ -34,8 +34,9 @@ if (mode === 'frames') {
   const out = args[1];
   mkdirSync(out, { recursive: true });
   const page = await open(700, 900, 1, '&capture=1&dpr=1');
-  // same script as review/popout.gif: roar → hover lunge at 3.4 s → tail → flap
-  const plan = [[.3, 'roar'], [3.4, 'poke'], [5.6, 'tail'], [6.9, 'flap']];
+  // summon out of the window → flap → roar → tail whip → called back in (click toggles)
+  const plan = flag('legacy') ? [[.3, 'roar'], [3.4, 'poke'], [5.6, 'tail'], [6.9, 'flap']]
+    : [[.4, 'poke'], [2.8, 'flap'], [4.6, 'roar'], [6.3, 'tail'], [7.6, 'poke']];
   await page.evaluate(() => { cap.auto(false); });
   for (let f = 0; f < 90; f++) {
     const t = f / 10;
@@ -47,14 +48,15 @@ if (mode === 'frames') {
   console.log(await page.evaluate(() => JSON.stringify(cap.motion.log)), await page.evaluate(() => document.body.dataset.spine || ''));
 } else if (mode === 'side') {
   const page = await open(700, 900, 1, '&capture=1&dpr=1');
-  await page.evaluate(lunge => { cap.auto(false); cap.setRot(0, -45); if (lunge) cap.poke(); cap.step(1 / 60, lunge ? 34 : 60); }, flag('lunge'));
+  await page.evaluate(out => { cap.auto(false); cap.setRot(0, -45); if (out) cap.poke(); cap.step(1 / 60, out ? 170 : 60); }, flag('summon'));
   await page.screenshot({ path: args[1] });
 } else if (mode === 'perf') {
   for (const [label, w, h, dpr, rate] of [['desktop 1280×900 @2x', 1280, 900, 2, 1], ['phone 390×844 @2x', 390, 844, 2, 1], ['phone 390×844 @2x, 4× CPU', 390, 844, 2, 4]]) {
     const page = await open(w, h, dpr);
     const cdp = await page.context().newCDPSession(page);
     if (rate > 1) await cdp.send('Emulation.setCPUThrottlingRate', { rate });
-    await page.waitForTimeout(1500);
+    if (flag('summoned')) await page.mouse.click(w / 2, h / 2);   // measure with the dragon out of the card
+    await page.waitForTimeout(2500);
     const r = await page.evaluate(() => new Promise(ok => {
       const ts = []; let last = performance.now();
       const tick = now => { ts.push(now - last); last = now; if (ts.length < 300) requestAnimationFrame(tick); else ok(ts); };

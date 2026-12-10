@@ -6,45 +6,66 @@
 // Planes are relief grids (z from depth.png) that only cover opaque cells, so the shadow pass, which does not
 // read textures, still casts the silhouette instead of a rectangle.
 
-// Bone hinges in normalised art-window coordinates (same names as the optional Spine rig, so it can drive them).
+// Bone hinges in art-window pixels (the full character extends past 0..1301 × 0..1304). Names shared with the
+// optional Spine rig so it can drive them; l_fore / r_fore (elbow → wrist) and the *2 finger segments are ours only.
 export const BONES = [
-  ['root', null, [.5, .66], [.5, .6]],
-  ['body', 'root', [.40, .72], [.52, .52]],
-  ['chest', 'body', [.52, .52], [.54, .42]],
-  ['neck1', 'chest', [.53, .43], [.47, .32]],
-  ['neck2', 'neck1', [.47, .32], [.49, .245]],
-  ['head', 'neck2', [.49, .245], [.76, .13]],
-  ['jaw', 'head', [.575, .25], [.75, .27]],
-  ['arm1', 'chest', [.62, .50], [.70, .63]],
-  ['arm2', 'arm1', [.70, .63], [.85, .57]],
-  ['tail1', 'body', [.32, .66], [.16, .65]],
-  ['tail2', 'tail1', [.16, .65], [.05, .69]],
-  ['tail3', 'tail2', [.05, .69], [.05, .79]],
-  ['leg_b', 'body', [.25, .74], [.15, .84]],
-  ['leg_b2', 'leg_b', [.15, .84], [.05, .93]],
-  ['leg_f', 'body', [.40, .78], [.41, .88]],
-  ['l_arm', 'chest', [.375, .47], [.285, .225]],
-  ['l_up', 'l_arm', [.285, .225], [.06, .10]],
-  ['l_mid', 'l_arm', [.285, .225], [.04, .44]],
-  ['l_low', 'l_arm', [.285, .225], [.21, .56]],
-  ['r_arm', 'chest', [.64, .45], [.845, .13]],
-  ['r_up', 'r_arm', [.845, .13], [.99, .07]],
-  ['r_mid', 'r_arm', [.845, .13], [.94, .38]],
-  ['r_low', 'r_arm', [.80, .20], [.79, .46]],
+  ['root', null, [650, 860], [650, 780]],
+  ['body', 'root', [520, 939], [677, 678]],
+  ['chest', 'body', [677, 678], [703, 548]],
+  ['neck1', 'chest', [690, 561], [611, 417]],
+  ['neck2', 'neck1', [611, 417], [637, 319]],
+  ['head', 'neck2', [637, 319], [989, 170]],
+  ['jaw', 'head', [748, 326], [976, 352]],
+  ['arm1', 'chest', [807, 652], [911, 822]],
+  ['arm2', 'arm1', [911, 822], [1106, 743]],
+  ['tail1', 'body', [416, 861], [208, 848]],
+  ['tail2', 'tail1', [208, 848], [65, 900]],
+  ['tail3', 'tail2', [65, 900], [65, 1030]],
+  ['leg_b', 'body', [325, 965], [195, 1095]],
+  ['leg_b2', 'leg_b', [195, 1095], [65, 1213]],
+  ['leg_f', 'body', [520, 1000], [535, 1180]],
+  // near (left) wing: shoulder → elbow → wrist → fingers
+  ['l_arm', 'chest', [497, 644], [430, 450]],
+  ['l_fore', 'l_arm', [430, 450], [372, 250]],
+  ['l_up', 'l_fore', [372, 250], [-30, -70]],
+  ['l_up2', 'l_up', [-30, -70], [-430, -380]],
+  ['l_mid', 'l_fore', [372, 250], [-390, 320]],
+  ['l_low', 'l_fore', [372, 250], [72, 694]],
+  // far (right) wing
+  ['r_arm', 'chest', [840, 590], [950, 380]],
+  ['r_fore', 'r_arm', [950, 380], [1060, 185]],
+  ['r_up', 'r_fore', [1060, 185], [1330, 110]],
+  ['r_up2', 'r_up', [1330, 110], [1600, 65]],
+  ['r_mid', 'r_fore', [1060, 185], [1222, 494]],
+  ['r_low', 'r_fore', [1041, 261], [1028, 600]],
 ];
 
 // Plane stack, back to front. z: base depth of the plane; relief: depth.png range mapped to z.
 export const PLANES = [
-  { id: 'wing_far', z: -.30, relief: .10, bones: ['r_arm', 'r_up', 'r_mid', 'r_low'], rough: .55 },
-  { id: 'wing_back', z: -.12, relief: .10, bones: ['l_arm', 'l_up', 'l_mid', 'l_low'], rough: .55 },
+  // wings slope back from the shoulder (root) to z at the tips, so they stay attached seen from the side
+  { id: 'wing_far', z: -.34, root: [840, 590], rootZ: .03, reach: 520, relief: .10, bones: ['r_arm', 'r_fore', 'r_up', 'r_up2', 'r_mid', 'r_low'], rough: .55 },
+  { id: 'wing_near', z: -.16, root: [497, 644], rootZ: .04, reach: 560, relief: .10, bones: ['l_arm', 'l_fore', 'l_up', 'l_up2', 'l_mid', 'l_low'], rough: .55 },
   { id: 'tail', z: -.03, relief: .14, bones: ['body', 'tail1', 'tail2', 'tail3', 'leg_b', 'leg_b2'], rough: .4 },
-  { id: 'torso', z: .07, relief: .16, bones: ['body', 'chest', 'leg_f'], rough: .38 },
+  { id: 'leg', z: .02, relief: .1, bones: ['body', 'leg_f'], rough: .4 },
+  { id: 'torso', z: .07, relief: .16, bones: ['body', 'chest'], rough: .38 },
   { id: 'neck', z: .17, relief: .14, bones: ['chest', 'neck1', 'neck2', 'head', 'jaw'], rough: .35 },
   { id: 'arm', z: .26, relief: .12, bones: ['chest', 'arm1', 'arm2'], rough: .38 },
 ];
 
 export const CARD_W = 2;
-const CELL = 11;            // grid cell, art px
+// Camera distance used for multiplane compensation: a point at depth z is drawn at (cam − z)/cam of its art
+// position, so seen head-on every plane projects exactly onto the printed art (no layer looks too big or too small).
+export const CAM_Z = 7.3;
+const comp = z => (CAM_Z - z) / CAM_Z;
+
+// base depth of a plane at art px (X, Y): constant, or sloping back from a wing root
+export function planeZ(plane, X, Y) {
+  if (!plane.root) return plane.z;
+  const d = Math.hypot(X - plane.root[0], Y - plane.root[1]) / plane.reach;
+  const t = Math.min(1, d), u = t * t * (3 - 2 * t);
+  return plane.rootZ + (plane.z - plane.rootZ) * u;
+}
+const CELL = 13;            // grid cell, art px
 const PIN_PX = 95;          // window-cut pinning ramp, art px
 const EDGE_Z = -.05;        // cut edges tuck in behind the frame
 
@@ -53,8 +74,9 @@ export function makeSpace(meta) {
   const [ax, ay, aw, ah] = meta.art_rect;
   const s = CARD_W / cw;
   const H = ch * s;
+  const [ox, oy] = meta.offset || [0, 0];
   return {
-    s, H, aw, ah,
+    s, H, aw, ah, ox, oy, full: !!meta.space,
     x: px => (ax + px - cw / 2) * s,                 // art px → world
     y: py => (ch / 2 - ay - py) * s,
     artRect: [(ax - cw / 2) * s, (ch / 2 - ay) * s, aw * s, ah * s],   // left, top, w, h (world)
@@ -82,9 +104,9 @@ export class Skeleton {
   constructor(space) {
     this.bones = BONES.map(([id, parent, h, t]) => {
       const plane = PLANES.find(p => p.bones.includes(id));
-      const z = plane ? plane.z : .05;
-      const hx = h[0] * space.aw, hy = h[1] * space.ah, tx = t[0] * space.aw, ty = t[1] * space.ah;
-      return { id, parent, headPx: [hx, hy], tailPx: [tx, ty], pivot: [space.x(hx), space.y(hy), z],
+      const [hx, hy] = h, [tx, ty] = t;
+      const z = plane ? planeZ(plane, hx, hy) : .05;
+      return { id, parent, headPx: [hx, hy], tailPx: [tx, ty], pivot: [space.x(hx) * comp(z), space.y(hy) * comp(z), z],
         rx: 0, ry: 0, rz: 0, tx: 0, ty: 0, tz: 0, sc: 1, world: ident(), local: ident() };
     });
     this.byId = Object.fromEntries(this.bones.map(b => [b.id, b]));
@@ -145,17 +167,18 @@ export function buildPlane(plane, box, alpha, depth, depthMean, space, skel) {
   const K = Math.min(3, bones.length);
   const wIdx = new Uint8Array(nv * K), wVal = new Float32Array(nv * K);
   const dAt = (x, y) => depth[Math.min(h - 1, Math.max(0, Math.round(y))) * w + Math.min(w - 1, Math.max(0, Math.round(x)))] / 255;
-  const zAt = (x, y) => plane.z + plane.relief * (dAt(x, y) - depthMean);
+  const zAt = (x, y) => planeZ(plane, x0 + x - space.ox, y0 + y - space.oy) + plane.relief * (dAt(x, y) - depthMean);
   for (let b = 0; b <= ny; b++) for (let a = 0; a <= nx; a++) {
     const v = vid[b * (nx + 1) + a];
     if (v < 0) continue;
     const lx = Math.min(w, a * CELL), ly = Math.min(h, b * CELL);
-    const X = x0 + lx, Y = y0 + ly;                                // art px
-    const edge = Math.min(X, Y, space.aw - X, space.ah - Y);       // distance to the window cut
+    const X = x0 + lx - space.ox, Y = y0 + ly - space.oy;          // art px (may lie outside the window)
+    // a window-cropped character is pinned at the cut; a complete (outpainted) one moves freely
+    const edge = space.full ? PIN_PX : Math.min(X, Y, space.aw - X, space.ah - Y);
     const e = Math.max(0, Math.min(1, edge / PIN_PX)), es = e * e * (3 - 2 * e);
     let z = zAt(lx, ly);
     z = Math.min(z, EDGE_Z + (z - EDGE_Z) * es);
-    rest[v * 3] = space.x(X); rest[v * 3 + 1] = space.y(Y); rest[v * 3 + 2] = z;
+    rest[v * 3] = space.x(X) * comp(z); rest[v * 3 + 1] = space.y(Y) * comp(z); rest[v * 3 + 2] = z;
     pin[v] = 1 - es;
     uvs[v * 2] = lx / w; uvs[v * 2 + 1] = ly / h;
     // normal from the relief (world units per px = space.s)
