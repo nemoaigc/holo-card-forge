@@ -8,3 +8,12 @@ __pycache__/
 cards/source-hd/
 cards/jobs/
 cards/cache/
+# 设计稿素材含卡面，不入库
+design/mock/assets/
+# Spine 工程嵌本机绝对路径；Spine 后端待许可确认前不入库
+cards/spine/*.spine
+pipeline/spine_export.py
+pipeline/tests/test_spine_export.py
+viewer/spine/
+viewer/spine-preview.html
+cards/spine/
