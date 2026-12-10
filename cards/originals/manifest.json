@@ -1,0 +1,24 @@
+{
+  "_note": "原创示例卡。还没跑拆层流水线的卡用 static（静态卡面 + 场景），图片不入库。",
+  "id": "originals",
+  "title": "Originals",
+  "skin": "neutral",
+  "cards": [
+    {
+      "slug": "vesperlynx",
+      "name_en": "Vesperlynx",
+      "subtitle": "Frost Beast",
+      "level": 6,
+      "atk": 2400,
+      "def": 1800,
+      "finish": "starlight",
+      "static": {
+        "card": "vesperlynx/card.png",
+        "scene": "vesperlynx/scene.jpg",
+        "thumb": "vesperlynx/thumb.jpg",
+        "width": 832,
+        "height": 1248
+      }
+    }
+  ]
+}
