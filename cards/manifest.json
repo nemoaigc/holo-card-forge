@@ -83,6 +83,25 @@
       "atk": 1000,
       "def": 1000,
       "finish": "gold"
+    },
+    {
+      "slug": "the-winged-dragon-of-ra",
+      "name_ja": "ラーの翼神竜",
+      "name_zh": "翼神龙",
+      "source": "TheWingedDragonofRa-YGLD-EN-UR-LE.png",
+      "rarity": "UR",
+      "attribute": "DIVINE",
+      "art_rect": [
+        138,
+        306,
+        707,
+        708
+      ],
+      "name_en": "The Winged Dragon of Ra",
+      "level": 10,
+      "atk": "?",
+      "def": "?",
+      "finish": "gold"
     }
   ]
 }
