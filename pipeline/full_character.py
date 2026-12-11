@@ -24,10 +24,12 @@ if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from pipeline.common import CARDS
 from pipeline.nb3 import Client, NB3Error, settings
+from pipeline import rig_config
 
 JOBS = CARDS / "jobs"
 
-# canvas = SCALE × art size; the art window sits at OFFSET (fraction of the canvas), more room above for the wings
+# Defaults; each card sets its own in cards/pixi3d/<slug>.json → "full" (scale, offset, prompt, variants).
+# canvas = SCALE × art size; the art window sits at OFFSET (fraction of the canvas)
 SCALE = 2.2
 OFFSET = (.27, .31)
 SEAM = 14          # px feather where original pixels meet generated ones
@@ -35,25 +37,25 @@ MIRROR_PX = 8      # px outside the cut that fade from the mirrored original (ha
 CORR_MAX = 24      # max colour correction per channel (larger steps are drawing differences, not tone drift)
 
 PROMPT = (
-    "This is Blue-Eyes White Dragon from a Yu-Gi-Oh! card artwork, cut out on a transparent background. The painting was "
-    "cropped by the card's art window: the wings, the tail and the hind leg end in straight cut lines. Outpaint the "
-    "creature so the whole body is complete: both wings to their tips, the complete tail, both hind legs with claws. "
-    "Continue the existing anatomy exactly: same proportions, perspective, scale, painting style, line art, colours and "
-    "lighting. Keep every existing pixel of the dragon unchanged in the exact same position; do not redraw, restyle, "
-    "move, rescale or re-centre it, and do not add anything that is not part of this dragon. Transparent background, no "
-    "scenery, no shadow, no frame.{variant}"
+    "This is a monster from a Yu-Gi-Oh! card artwork, cut out on a transparent background. The painting was cropped "
+    "by the card's art window: body parts end in straight cut lines. Outpaint the creature so the whole body is "
+    "complete. Continue the existing anatomy exactly: same proportions, perspective, scale, painting style, line art, "
+    "colours and lighting. Keep every existing pixel unchanged in the exact same position; do not redraw, restyle, "
+    "move, rescale or re-centre it. Transparent background, no scenery, no shadow, no frame.{variant}"
 )
-VARIANTS = ["",
-            " Every straight cut line must disappear: the tail continues past its cut at the left and ends in a tapering tip; "
-            "the lower edge of the left wing continues past its cut.",
-            " Every straight cut line must disappear, including on the tail, the left wing and the feet; keep all tips "
-            "fully inside the canvas."]
+VARIANTS = [""]
 
 
-def canvas_geometry(art_size):
+def settings_for(slug):
+    """(scale, offset, prompt, variants) for a card, from its rig config with the defaults above."""
+    c = rig_config.section(slug, "full") or {}
+    return (c.get("scale", SCALE), tuple(c.get("offset", OFFSET)), c.get("prompt", PROMPT), c.get("variants", VARIANTS))
+
+
+def canvas_geometry(art_size, scale=SCALE, offset=OFFSET):
     aw, ah = art_size
-    W, H = round(aw * SCALE), round(ah * SCALE)
-    return (W, H), (round(W * OFFSET[0]), round(H * OFFSET[1]))
+    W, H = round(aw * scale), round(ah * scale)
+    return (W, H), (round(W * offset[0]), round(H * offset[1]))
 
 
 def place(monster, size, offset):
@@ -139,29 +141,42 @@ def despeckle(rgba, win, keep_px=6):
     return int(stray.sum())
 
 
-def mirror_seam(out, orig, win, px=MIRROR_PX):
+def mirror_seam(out, orig, win, px=MIRROR_PX, w0=.75, skip=0, power=2., edges=("left", "right", "top", "bottom"),
+                span=None):
     """Hide the halftone phase jump at the cut: the first px generated pixels outside each window edge fade from the
-    original's mirror image (reflected across the edge, so dots and strokes continue) to the outpaint."""
+    original's mirror image (reflected across the edge, so dots and strokes continue) to the outpaint. w0: weight of
+    the mirror at the cut; skip: rows/columns just inside the edge left out of the mirror (a scan's darkened rim would
+    otherwise be doubled into a line); power: fade shape; span: [a, b] window px along the edge to treat (default all)."""
     ys, xs = np.nonzero(win > .5)
     y0, y1, x0, x1 = ys.min(), ys.max(), xs.min(), xs.max()
     H, W = win.shape
+    keep = np.zeros(W + H, bool)            # along-edge mask, indexed by x (top/bottom) or y (left/right) in canvas px
+    if span is None:
+        keep[:] = True
+    else:
+        keep[x0 + span[0]:x0 + span[1]] = True
+        keep[W + y0 + span[0]:W + y0 + span[1]] = True
     for d in range(1, px + 1):
-        w = .75 * (1 - (d - 1) / px) ** 2
-        for dst, src in (((slice(y0, y1 + 1), x0 - d), (slice(y0, y1 + 1), x0 + d)),
-                         ((slice(y0, y1 + 1), x1 + d), (slice(y0, y1 + 1), x1 - d)),
-                         ((y0 - d, slice(x0, x1 + 1)), (y0 + d, slice(x0, x1 + 1))),
-                         ((y1 + d, slice(x0, x1 + 1)), (y1 - d, slice(x0, x1 + 1)))):
+        w = w0 * (1 - (d - 1) / px) ** power
+        e = d + skip
+        for edge, dst, src in (("left", (slice(y0, y1 + 1), x0 - d), (slice(y0, y1 + 1), x0 + e)),
+                               ("right", (slice(y0, y1 + 1), x1 + d), (slice(y0, y1 + 1), x1 - e)),
+                               ("top", (y0 - d, slice(x0, x1 + 1)), (y0 + e, slice(x0, x1 + 1))),
+                               ("bottom", (y1 + d, slice(x0, x1 + 1)), (y1 - e, slice(x0, x1 + 1)))):
+            if edge not in edges:
+                continue
             row = not isinstance(dst[0], slice)
             idx = dst[0] if row else dst[1]
             if not 0 <= idx < (H if row else W):
                 continue
             o, m = out[dst], orig[src]
-            k = (w * (o[..., 3] > 200) * (m[..., 3] > 200))[..., None]
+            along = keep[x0:x1 + 1] if row else keep[W + y0:W + y1 + 1]
+            k = (w * (o[..., 3] > 200) * (m[..., 3] > 200) * along)[..., None]
             o[..., :3] = o[..., :3] * (1 - k) + m[..., :3] * k
             out[dst] = o
 
 
-def merge(gen, orig, win):
+def merge(gen, orig, win, seam=None):
     """Inside the window: the original, pixel for pixel (alpha too). Outside: the outpaint, colour-corrected near the
     cut so it continues the original. The correction is the low-frequency original−generated difference measured
     in a band just inside the border, spread outward, used only where that band supports it (weight ramp, no
@@ -179,7 +194,12 @@ def merge(gen, orig, win):
     out = gen.copy()
     out[..., :3] = np.clip(gen[..., :3] + corr * fade, 0, 255)
     out[inside] = orig[inside]
-    mirror_seam(out, orig, win)
+    # per card ("full" → "seam"): a stronger, longer mirror on the edges listed there (e.g. a cut through dense hatching)
+    seam = dict(seam or {})
+    strong = tuple(seam.pop("edges", ()))
+    mirror_seam(out, orig, win, edges=tuple(e for e in ("left", "right", "top", "bottom") if e not in strong))
+    if strong:
+        mirror_seam(out, orig, win, edges=strong, **seam)
     speck = despeckle(out, win)
     before = gen.copy()
     before[inside] = orig[inside]
@@ -204,7 +224,8 @@ def remerge(slug):
 
 
 def finish(out, meta, gen, orig, win):
-    merged, mae, prov = merge(gen, orig, win)
+    seam = (rig_config.section(meta["slug"], "full") or {}).get("seam")
+    merged, mae, prov = merge(gen, orig, win, seam)
     meta["window_pixels_exact"] = bool((merged[win > .5] == orig[win > .5]).all())
     meta["seam_mae"] = mae
     Image.fromarray(merged.astype(np.uint8), "RGBA").save(out / "full.png")
@@ -213,13 +234,14 @@ def finish(out, meta, gen, orig, win):
     return meta
 
 
-def build(slug, variants=3, client=None):
+def build(slug, variants=3, client=None, only=None, choose=None):
     job = JOBS / slug
     L = job / "layers"
     out = L / "full"
     out.mkdir(parents=True, exist_ok=True)
     monster = Image.open(L / "monster.png").convert("RGBA")
-    size, offset = canvas_geometry(monster.size)
+    scale, frac, prompt, variant_texts = settings_for(slug)
+    size, offset = canvas_geometry(monster.size, scale, frac)
     canvas = place(monster, size, offset)
     orig = np.asarray(canvas, np.float32)
     win = np.zeros(size[::-1], np.float32)
@@ -228,8 +250,12 @@ def build(slug, variants=3, client=None):
     results = []
     for k in range(variants):
         path = out / f"variant_{k}.png"
+        if only is not None and k not in only and path.exists():
+            gen = Image.open(path).convert("RGBA")
+            results.append({"variant": k, **score(np.asarray(gen, np.float32), orig, win), "reused": True})
+            continue
         try:
-            gen = client.generate("part", canvas, job, prompt=PROMPT.format(variant=VARIANTS[k % len(VARIANTS)]),
+            gen = client.generate("part", canvas, job, prompt=prompt.format(variant=variant_texts[k % len(variant_texts)]),
                                   label=f"full:outpaint:{k}").convert("RGBA")
         except NB3Error as exc:
             results.append({"variant": k, "error": str(exc)})
@@ -240,10 +266,11 @@ def build(slug, variants=3, client=None):
     ok = [r for r in results if "score" in r]
     if not ok:
         raise NB3Error("no usable outpaint")
-    best = min(ok, key=lambda r: r["score"])
+    best = min(ok, key=lambda r: r["score"]) if choose is None else next(r for r in ok if r["variant"] == choose)
     gen = np.asarray(Image.open(out / f"variant_{best['variant']}.png").convert("RGBA"), np.float32)
     meta = {"slug": slug, "canvas": list(size), "window_offset": list(offset), "art": list(monster.size),
-            "variants": results, "chosen": best["variant"], "seam_px": SEAM}
+            "variants": results, "chosen": best["variant"], "chosen_by": "score" if choose is None else "review",
+            "seam_px": SEAM}
     return finish(out, meta, gen, orig, win)
 
 
@@ -251,9 +278,12 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("slug", nargs="?", default="blue-eyes-white-dragon")
     ap.add_argument("--variants", type=int, default=3)
+    ap.add_argument("--only", help="comma list of variant indices to (re)generate; others reuse saved files")
     ap.add_argument("--remerge", action="store_true", help="redo the merge from saved variants, no NB3 calls")
+    ap.add_argument("--choose", type=int, help="pick this variant (after visual review) instead of the best score")
     args = ap.parse_args()
-    print(json.dumps(remerge(args.slug) if args.remerge else build(args.slug, args.variants), indent=1))
+    only = {int(k) for k in args.only.split(",")} if args.only else None
+    print(json.dumps(remerge(args.slug) if args.remerge else build(args.slug, args.variants, only=only, choose=args.choose), indent=1))
 
 
 if __name__ == "__main__":

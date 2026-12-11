@@ -49,6 +49,20 @@
       "source": "ExodiatheForbiddenOne-LDK2-EN-C-UE.png",
       "rarity": "C",
       "attribute": "DARK"
+    },
+    {
+      "slug": "obelisk-the-tormentor",
+      "name_ja": "オベリスクの巨神兵",
+      "name_zh": "欧贝利斯克之巨神兵",
+      "source": "ObelisktheTormentor-KC01-EN-UR-UE.png",
+      "rarity": "UR",
+      "attribute": "DIVINE",
+      "name_band": [
+        0.04,
+        0.04,
+        0.835,
+        0.125
+      ]
     }
   ]
 }

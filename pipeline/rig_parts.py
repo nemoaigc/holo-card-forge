@@ -30,64 +30,22 @@ from PIL import Image, ImageDraw, ImageFilter
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from pipeline.common import CARDS
+from pipeline import rig_config
 
 JOBS = CARDS / "jobs"
 
-# Per card. Polygons in art-window px (may run outside the window into the outpainted canvas).
-# ORDER is back → front. OWN lists ownership priority (front-most first); the torso owns whatever is left.
-SPECS = {
-    "blue-eyes-white-dragon": {
-        # outside the art window, the outpaint below this line on the left belongs to the body (tail, hind foot);
-        # everything else outside is wing
-        "body_outside": [(-900, 830), (650, 830), (650, 2200), (-900, 2200)],
-        "order": ["tail_b", "tail_a", "foot", "shin", "thigh", "leg", "arm_fore", "arm_up", "torso", "neck", "jaw"],
-        "own": ["jaw", "neck", "arm_up", "arm_fore", "leg", "thigh", "shin", "foot", "tail_a", "tail_b"],
-        "layers": {
-            "tail_a": {"poly": [(110, 700), (350, 735), (440, 805), (445, 955), (335, 995), (300, 962), (110, 962)],
-                       "group": "tail", "bone": "tail1", "pivot": (440, 880)},
-            "tail_b": {"poly": [(110, 700), (110, 962), (300, 962), (335, 995), (300, 1060), (430, 1190),
-                                (-400, 1320), (-400, 700)], "group": "tail", "bone": "tail2", "pivot": (110, 905)},
-            "thigh": {"poly": [(225, 945), (270, 945), (310, 980), (405, 1000), (420, 1060), (405, 1100), (330, 1100),
-                               (290, 1070), (255, 1035), (225, 1000)], "group": "leg", "bone": "leg_b", "pivot": (390, 1040)},
-            "shin": {"poly": [(195, 975), (240, 972), (262, 1000), (245, 1045), (215, 1098), (185, 1135), (150, 1150),
-                              (112, 1140), (150, 1092), (188, 1028)], "group": "leg", "bone": "leg_b2", "pivot": (245, 985)},
-            "foot": {"poly": [(150, 1105), (205, 1140), (185, 1260), (-120, 1270), (-120, 1180), (60, 1140), (112, 1120)],
-                     "group": "leg", "bone": "foot_b", "pivot": (155, 1135)},
-            "leg": {"poly": [(425, 975), (520, 945), (600, 985), (610, 1800), (415, 1800)], "bone": "body"},
-            "arm_up": {"poly": [(795, 688), (905, 688), (915, 730), (905, 785), (918, 866), (880, 882), (815, 872),
-                                (795, 800)], "group": "arm", "bone": "arm1", "pivot": (850, 700)},
-            "arm_fore": {"poly": [(905, 785), (990, 735), (1050, 670), (1170, 660), (1170, 890), (1040, 890),
-                                  (975, 862), (918, 866)], "group": "arm", "bone": "arm2", "pivot": (905, 825)},
-            "neck": {"poly": [(500, 120), (1030, 120), (1030, 445), (775, 435), (752, 560), (555, 575), (538, 425),
-                              (495, 385)], "bone": "neck", "group": "head"},
-            "jaw": {"poly": [(745, 345), (800, 300), (850, 295), (900, 310), (965, 330), (970, 425), (900, 428),
-                             (820, 398), (760, 402), (730, 392)], "bone": "jaw", "cap": 0, "pivot": (760, 350)},
-            "torso": {"bone": "body"},
-        },
-        "chain": {"tail_a": ["tail_b"], "thigh": ["shin", "foot"], "shin": ["foot"], "arm_up": ["arm_fore"]},
-        # cap: how far (art px) a segment's texture runs on under the layers in front of it
-        "cap": 70,
-        "groups": {
-            "tail": ("the tail of the dragon. It is cut out of the painting: the hind leg that crossed in front of the "
-                     "tail and the body that covered the tail's root were removed, leaving gaps. Repaint the tail as one "
-                     "complete continuous tail: close every gap so the tail runs smoothly through where the leg was, its "
-                     "pointed tip included, and continue the root of the tail about 120 pixels further to the right as "
-                     "it runs into the hips"),
-            "leg": ("the hind leg of the dragon (thigh, lower leg and clawed foot). It is cut out of the painting: the "
-                    "body that covered the top of the thigh was removed. Repaint the hind leg complete: continue the top "
-                    "of the thigh about 120 pixels further up and to the right as it runs into the hip, and fill any gap "
-                    "between thigh, lower leg and foot"),
-            "head": ("the head and neck of the dragon. The lower jaw was cut out of the painting and removed, leaving an "
-                     "empty gap below the upper jaw. Paint what shows when the lower jaw is gone: the inside of the wide "
-                     "open mouth (dark mouth interior, tongue and throat in deep shadow) filling the whole gap, joined to "
-                     "the underside of the head and the top of the throat. Do not paint a lower jaw or lower teeth"),
-            "arm": ("the front arm of the dragon (upper arm, forearm and clawed hand). It is cut out of the painting: the "
-                    "chest that covered the shoulder was removed. Repaint the arm complete: continue the top of the upper "
-                    "arm about 120 pixels further up as it runs into the shoulder under the chest, and fill the inside "
-                    "of the elbow so upper arm and forearm overlap in one continuous limb"),
-        },
-    },
-}
+# Per card: cards/pixi3d/<slug>.json → "rig" (pipeline/rig_config.py). Polygons in art-window px (may run outside
+# the window into the outpainted canvas). "order" is back → front; "own" lists ownership priority (front-most first);
+# the "base" layer (default "torso") owns whatever is left. SPECS here overrides the file (tests).
+SPECS = {}
+
+
+def spec_for(slug):
+    spec = SPECS.get(slug) or rig_config.section(slug, "rig")
+    if not spec:
+        raise ValueError(f"{slug}: no rig in {rig_config.path(slug)}")
+    return spec
+
 
 PROMPT = (
     "This image shows only {what} Keep every existing pixel exactly as it is, in the exact same position and scale: "
@@ -143,14 +101,23 @@ def load(slug):
     fmeta = json.loads((L / "full" / "full.json").read_text(encoding="utf-8"))
     size, (ox, oy) = tuple(fmeta["canvas"]), fmeta["window_offset"]
     full = np.asarray(Image.open(L / "full" / "full.png").convert("RGBA"), np.float32)
-    body = np.zeros_like(full)
-    b = np.asarray(Image.open(L / "parts" / "body.png").convert("RGBA"), np.float32)
-    body[oy:oy + b.shape[0], ox:ox + b.shape[1]] = b
+    spec = spec_for(slug)
+    aw, ah = fmeta["art"]
     win = np.zeros(full.shape[:2], bool)
-    win[oy:oy + b.shape[0], ox:ox + b.shape[1]] = True
-    spec = SPECS[slug]
-    outside_body = poly_mask(size, spec["body_outside"], (ox, oy)) & ~win
-    body[outside_body] = full[outside_body]
+    win[oy:oy + ah, ox:ox + aw] = True
+    if spec.get("body") == "full":
+        # no parts were removed beforehand (pipeline/parts.py): the whole outpainted figure is the body, and the
+        # wings, if any, are rig segments like the limbs
+        body = full.copy()
+        outside_body = ~win
+    else:
+        # wings were removed and the body inpainted (parts/body.png); outside the window only the outpaint inside
+        # body_outside belongs to the body, the rest is wing (separate planes)
+        body = np.zeros_like(full)
+        b = np.asarray(Image.open(L / "parts" / "body.png").convert("RGBA"), np.float32)
+        body[oy:oy + b.shape[0], ox:ox + b.shape[1]] = b
+        outside_body = poly_mask(size, spec["body_outside"], (ox, oy)) & ~win
+        body[outside_body] = full[outside_body]
     # same cleanup as pipeline/pixi3d_layers.py: drop faint sketch remnants of the removed wings and stray strokes
     a = body[..., 3] / 255
     a = np.clip((a - .35) / .3, 0, 1)
@@ -450,9 +417,9 @@ def build_layers(src, own, fits):
                 take_gen = reach & ~same & (g[..., 3] > 200)
                 img[take_gen] = g[take_gen]
                 img[take_gen, 3] = 255
-        elif "neck" in own:
-            # torso: under the neck (in front of it) keep the neck's own pixels as an underlay
-            reach = dilate(own[lid], spec["cap"]) & front_cover[lid] & own["neck"]
+        elif spec.get("underlay") in own:
+            # torso: under the named front layer (the neck) keep that layer's own pixels as an underlay
+            reach = dilate(own[lid], spec["cap"]) & front_cover[lid] & own[spec["underlay"]]
             img[reach] = src["body"][reach]
         # a 2 px rim under every edge of the layers in front: texture filtering at a cut never shows through
         rim = dilate(own[lid], 2) & front_cover[lid] & (img[..., 3] == 0)

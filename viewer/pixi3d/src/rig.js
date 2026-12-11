@@ -1,4 +1,4 @@
-// Multi-plane rig: one skeleton in card-local 3D space, six depth planes skinned to it on the CPU.
+// Multi-plane rig: one skeleton in card-local 3D space, depth planes skinned to it on the CPU.
 //
 // Space: world units, card centred at the origin, width 2, y up, +z toward the viewer, card face at z = 0.
 // Bones are hinges with a full 3D rotation (rx pitch toward the viewer, ry yaw, rz in-plane bend) plus a
@@ -6,67 +6,29 @@
 // Planes are relief grids (z from depth.png) that only cover opaque cells, so the shadow pass, which does not
 // read textures, still casts the silhouette instead of a rectangle.
 
-// Bone hinges in art-window pixels (the full character extends past 0..1301 × 0..1304). Names shared with the
-// optional Spine rig so it can drive them; l_fore / r_fore (elbow → wrist) and the *2 finger segments are ours only.
-export const BONES = [
-  ['root', null, [650, 860], [650, 780]],
-  ['body', 'root', [520, 939], [677, 678]],
-  ['chest', 'body', [677, 678], [703, 548]],
-  ['neck1', 'chest', [690, 561], [611, 417]],
-  ['neck2', 'neck1', [611, 417], [637, 319]],
-  ['head', 'neck2', [637, 319], [989, 170]],
-  ['jaw', 'head', [760, 350], [960, 400]],
-  ['arm1', 'chest', [850, 700], [905, 825]],
-  ['arm2', 'arm1', [905, 825], [1080, 760]],
-  ['tail1', 'body', [440, 880], [110, 905]],
-  ['tail2', 'tail1', [110, 905], [0, 1050]],
-  ['tail3', 'tail2', [0, 1050], [200, 1060]],
-  ['leg_b', 'body', [390, 1040], [245, 985]],
-  ['leg_b2', 'leg_b', [245, 985], [155, 1135]],
-  ['foot_b', 'leg_b2', [155, 1135], [40, 1220]],
-  ['leg_f', 'body', [520, 1000], [535, 1180]],
-  // near (left) wing: shoulder → elbow → wrist → fingers
-  ['l_arm', 'chest', [497, 644], [430, 450]],
-  ['l_fore', 'l_arm', [430, 450], [372, 250]],
-  ['l_up', 'l_fore', [372, 250], [-30, -70]],
-  ['l_up2', 'l_up', [-30, -70], [-430, -380]],
-  ['l_mid', 'l_fore', [372, 250], [-390, 320]],
-  ['l_low', 'l_fore', [372, 250], [72, 694]],
-  // far (right) wing
-  ['r_arm', 'chest', [840, 590], [950, 380]],
-  ['r_fore', 'r_arm', [950, 380], [1060, 185]],
-  ['r_up', 'r_fore', [1060, 185], [1330, 110]],
-  ['r_up2', 'r_up', [1330, 110], [1600, 65]],
-  ['r_mid', 'r_fore', [1060, 185], [1222, 494]],
-  ['r_low', 'r_fore', [1041, 261], [1028, 600]],
-];
-
-// Plane stack, back to front. Planes whose layers exist in layers.json are used (old caches: tail/leg/arm/torso/
-// neck; rig caches from pipeline/rig_parts.py: rigid segments with overlap caps).
-// join: near `at` the plane's surface follows the torso's (same depth + relief, `off` in front/behind), easing to its
-// own depth over `reach` art px, so planes don't slide apart (parallax) at a joint when the dragon turns.
+// Bones and the plane stack come from the card's config (cards/pixi3d/<slug>.json → viewer.bones / viewer.planes):
+//
+// bones: [id, parent, head px, tail px] hinges in art-window pixels (the full character extends past the window).
+// Parents come first.
+//
+// planes, back to front. Planes whose layers exist in layers.json are used (rigid layers or rig segments from
+// pipeline/rig_parts.py: rigid segments with overlap caps).
+// join: near `at` the plane's surface follows the base plane's (`to`, default torso: same depth + relief, `off` in
+// front/behind), easing to its own depth over `reach` art px, so planes don't slide apart (parallax) at a joint when
+// the body turns.
 // parent (rigid segments): the surface is the parent's surface + eps (behind it at the joint, so the parent hides the
 // cap) + lift easing in with distance from the segment's pivot. Every segment rides one bone, unweighted: a cutout
 // rig, no mesh deformation.
-export const PLANES = [
-  // wings slope back from the shoulder (root) to z at the tips, so they stay attached seen from the side
-  { id: 'wing_far', z: -.34, root: [840, 590], rootZ: .03, reach: 520, relief: .10, bones: ['r_arm', 'r_fore', 'r_up', 'r_up2', 'r_mid', 'r_low'], rough: .55 },
-  { id: 'wing_near', z: -.16, root: [497, 644], rootZ: .04, reach: 560, relief: .10, bones: ['l_arm', 'l_fore', 'l_up', 'l_up2', 'l_mid', 'l_low'], rough: .55 },
-  { id: 'tail_b', parent: 'tail_a', pivot: [110, 905], eps: -.01, lift: -.05, reach: 260, bones: ['tail2'], rough: .4 },
-  { id: 'tail_a', parent: 'torso', pivot: [440, 880], eps: -.01, lift: -.05, reach: 320, bones: ['tail1'], rough: .4 },
-  { id: 'tail', z: -.03, relief: .14, join: { at: [470, 880], reach: 300, off: -.012 }, bones: ['body'], rough: .4 },
-  { id: 'foot', parent: 'shin', pivot: [155, 1135], eps: -.01, lift: .01, reach: 120, bones: ['foot_b'], rough: .4 },
-  { id: 'shin', parent: 'thigh', pivot: [245, 985], eps: -.01, lift: .02, reach: 150, bones: ['leg_b2'], rough: .4 },
-  { id: 'thigh', parent: 'torso', pivot: [390, 1040], eps: -.01, lift: .02, reach: 150, bones: ['leg_b'], rough: .4 },
-  { id: 'leg', z: .02, relief: .1, join: { at: [520, 985], reach: 170, off: -.008 }, bones: ['body'], rough: .4 },
-  { id: 'arm_fore', parent: 'arm_up', pivot: [905, 825], eps: -.01, lift: .12, reach: 220, bones: ['arm2'], rough: .38 },
-  { id: 'arm_up', parent: 'torso', pivot: [850, 700], eps: -.01, lift: .06, reach: 170, bones: ['arm1'], rough: .38 },
-  { id: 'torso', z: .07, relief: .16, bones: ['body'], rough: .38 },
-  { id: 'neck', z: .17, relief: .14, join: { at: [690, 575], reach: 260, off: .012 }, bones: ['chest', 'neck1', 'neck2', 'head'], rough: .35 },
-  { id: 'jaw', parent: 'neck', pivot: [760, 350], eps: .01, lift: 0, reach: 100, bones: ['jaw'], rough: .35 },
-  { id: 'arm', z: .26, relief: .12, join: { at: [800, 660], reach: 220, off: .012 }, bones: ['body'], rough: .38 },
-];
-const PLANE = Object.fromEntries(PLANES.map(p => [p.id, p]));
+// root / rootZ / reach: the plane slopes from rootZ at `root` to z (wings stay attached seen from the side).
+export let BONES = [];
+export let PLANES = [];
+let PLANE = {};
+
+export function configure(viewer) {
+  BONES = viewer.bones;
+  PLANES = viewer.planes;
+  PLANE = Object.fromEntries(PLANES.map(p => [p.id, p]));
+}
 
 // Surface depth of a plane at art px (X, Y) for depth sample d (0..1). ctx.mean: plane id → depth_mean.
 export function surfaceZ(plane, X, Y, d, ctx) {
@@ -77,7 +39,7 @@ export function surfaceZ(plane, X, Y, d, ctx) {
   const own = planeZ(plane, X, Y) + plane.relief * (d - (ctx.mean[plane.id] ?? .5));
   if (!plane.join) return own;
   const j = plane.join, t = Math.min(1, Math.hypot(X - j.at[0], Y - j.at[1]) / j.reach), u = t * t * (3 - 2 * t);
-  const T = PLANE.torso, tz = T.z + j.off + T.relief * (d - (ctx.mean.torso ?? .5));
+  const to = j.to || 'torso', T = PLANE[to], tz = T.z + j.off + T.relief * (d - (ctx.mean[to] ?? .5));
   return tz + (own - tz) * u;
 }
 

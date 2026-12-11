@@ -1,0 +1,88 @@
+{
+ "_note": "Obelisk the Tormentor: giant humanoid. Coordinates in art-window px (958×976).",
+ "full": {
+  "scale": 2.4,
+  "offset": [0.2917, 0.107],
+  "prompt": "This is Obelisk the Tormentor, a colossal blue humanoid giant from a Yu-Gi-Oh! card artwork, cut out on a transparent background. The painting was cropped by the card's art window: the top of the head crest, both spiked wing-like structures on the back, both arms and the lower body end in straight cut lines. Outpaint the giant so the whole figure is complete, standing upright and facing the viewer: the complete head crest and horns, both spiked back structures to their tips, both massive arms hanging down to large clenched fists, and the lower body in deep shadow continuing into two massive legs down to the feet. Continue the existing anatomy exactly: same proportions, perspective, scale, painting style, line art, halftone colours and lighting. Keep every existing pixel unchanged in the exact same position; do not redraw, restyle, move, rescale or re-centre it, and do not add anything that is not part of this giant. Transparent background, no ground, no scenery, no shadow, no frame.{variant}",
+  "variants": [
+   "",
+   " Every straight cut line must disappear: the fists below the forearm guards are fully drawn, both feet are fully inside the canvas, and the wing spikes end in sharp tips."
+  ],
+  "seam": {"edges": ["bottom"], "span": [345, 745], "px": 40, "w0": 1.0, "skip": 2, "power": 1.5}
+ },
+ "eye": {"at": [488, 97, 30], "plane": "head"},
+ "rig": {
+  "body": "full",
+  "order": ["wing_l", "wing_r", "fist_l", "arm_l", "fist_r", "arm_r", "head", "torso"],
+  "own": ["head", "arm_l", "arm_r", "fist_l", "fist_r", "wing_l", "wing_r"],
+  "layers": {
+   "head": {
+    "poly": [
+     [60, -85], [200, -25], [300, 25], [375, 35], [365, -50], [400, -135], [565, -135], [595, -50], [600, 30],
+     [680, 15], [790, -35], [915, -80], [910, -35], [770, 55], [650, 95], [600, 135], [560, 180], [485, 205],
+     [415, 180], [375, 135], [320, 100], [210, 55], [80, -40]
+    ],
+    "group": "head",
+    "bone": "head",
+    "pivot": [485, 190]
+   },
+   "arm_l": {
+    "poly": [
+     [-60, 420], [-10, 360], [120, 345], [240, 370], [300, 440], [300, 620], [285, 780], [270, 880], [180, 905],
+     [80, 880], [-10, 820], [-50, 620], [-90, 480]
+    ],
+    "group": "arm_l",
+    "bone": "l_arm",
+    "pivot": [130, 380]
+   },
+   "fist_l": {
+    "poly": [[160, 870], [290, 860], [390, 900], [390, 1070], [160, 1070]],
+    "group": "arm_l",
+    "bone": "l_fist",
+    "pivot": [250, 890]
+   },
+   "arm_r": {
+    "poly": [
+     [780, 400], [840, 350], [960, 350], [1040, 390], [1075, 380], [1100, 520], [1095, 700], [1080, 860],
+     [1000, 900], [900, 905], [840, 880], [815, 700], [810, 560], [770, 470]
+    ],
+    "group": "arm_r",
+    "bone": "r_arm",
+    "pivot": [880, 390]
+   },
+   "fist_r": {
+    "poly": [[830, 870], [1060, 870], [1060, 1040], [830, 1040]],
+    "group": "arm_r",
+    "bone": "r_fist",
+    "pivot": [945, 890]
+   },
+   "wing_l": {
+    "poly": [
+     [-140, 80], [-90, 60], [10, 0], [110, 50], [200, 120], [260, 150], [250, 195], [170, 185], [100, 175],
+     [30, 170], [-30, 190], [-60, 200], [-110, 140]
+    ],
+    "group": "wings",
+    "bone": "l_wing",
+    "pivot": [130, 215]
+   },
+   "wing_r": {
+    "poly": [
+     [700, 130], [800, 90], [1010, 0], [1050, 0], [1140, 90], [1100, 110], [1010, 190], [950, 200], [870, 180],
+     [790, 190], [720, 175]
+    ],
+    "group": "wings",
+    "bone": "r_wing",
+    "pivot": [860, 205]
+   },
+   "torso": {"bone": "body"}
+  },
+  "chain": {"arm_l": ["fist_l"], "arm_r": ["fist_r"]},
+  "cap": 70,
+  "groups": {
+   "head": "the head of the giant, with its pointed crest and the two long horns that sweep out to both sides. It is cut out of the painting: the shoulders and the spiked collar that covered the base of the head and the roots of the horns were removed, leaving gaps. Repaint the head complete: continue the neck about 100 pixels further down below the jaw, and continue the roots of both horns where the shoulders covered them",
+   "arm_l": "the giant's arm on the left of the image (the muscular upper arm, the armoured forearm guard with its spike and the clenched fist). It is cut out of the painting: the huge shoulder pad that covered the top of the upper arm was removed. Repaint the arm complete: continue the top of the upper arm about 120 pixels further up into the shoulder joint where the shoulder pad was, and complete the wrist where the fist comes out of the forearm guard",
+   "arm_r": "the giant's arm on the right of the image (the muscular upper arm, the armoured forearm guard with its spike and the clenched fist). It is cut out of the painting: the huge shoulder pad that covered the top of the upper arm was removed. Repaint the arm complete: continue the top of the upper arm about 120 pixels further up into the shoulder joint where the shoulder pad was, and complete the wrist where the fist comes out of the forearm guard",
+   "wings": "the two clusters of long curved blades that rise from the giant's back like spiked wings, one on each side. They are cut out of the painting: the shoulder pads that covered the roots of the blades were removed. Repaint both clusters complete: continue every blade about 100 pixels further down to its root, as it would run behind the shoulder pad"
+  }
+ }
+}

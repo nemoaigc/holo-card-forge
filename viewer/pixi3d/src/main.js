@@ -1,14 +1,18 @@
-// PixiJS 3D experiment: Blue-Eyes as six lit, shadow-casting depth planes leaning out of a recessed art window.
+// PixiJS 3D experiment: a monster as lit, shadow-casting depth planes leaning out of a recessed art window.
+// The card comes from #slug or ?card=slug (default Blue-Eyes); its rig, plane stack and behaviour kit from
+// cards/pixi3d/<slug>.json (viewer section).
 // ?finish=common|secret  ?seed=n  ?renderer=webgl|webgpu  ?spine=1 (local Spine data only)  ?capture=1  ?pose=rx,ry
 import { Container3D, DirectionalLight, Geometry3D, Material3D, Mesh3D, PlaneGeometry, View3D } from '@pixi/3d';
 import { BloomEffect } from '@pixi/3d/extras';
 import { Application, Assets, Texture } from 'pixi.js';
 import { foilBit, windowClipBit } from './holo.js';
-import { Motion } from './motion.js';
-import { buildPlane, CAM_Z, CARD_W, makeSpace, PLANES, Skeleton, skin } from './rig.js';
+import { configure as configureFlyer, Motion } from './motion.js';
+import { buildPlane, CAM_Z, CARD_W, configure as configureRig, makeSpace, PLANES, Skeleton, skin } from './rig.js';
 
 const Q = new URLSearchParams(location.search);
-const SLUG = Q.get('card') || 'blue-eyes-white-dragon';
+const SLUG = location.hash.slice(1) || Q.get('card') || 'blue-eyes-white-dragon';
+const CFG = `../../cards/pixi3d/${SLUG}.json`;
+addEventListener('hashchange', () => location.reload());
 const JOB = `../../cards/jobs/${SLUG}/`;
 const DIR = `${JOB}layers/pixi3d/`;
 const CAPTURE = Q.has('capture');
@@ -53,6 +57,12 @@ async function main() {
     if (!r.ok) throw new Error('缺少分层：python3 pipeline/pixi3d_layers.py');
     return r.json();
   });
+  const cfg = await fetch(CFG).then(r => {
+    if (!r.ok) throw new Error('缺少配置：cards/pixi3d/' + SLUG + '.json');
+    return r.json();
+  });
+  const V = cfg.viewer;
+  configureRig(V);
   const space = makeSpace(meta);
   const dpr = Number(Q.get('dpr')) || Math.min(2, devicePixelRatio || 1);
   const app = new Application();
@@ -111,7 +121,18 @@ async function main() {
   const ctx = { mean: Object.fromEntries(meta.planes.map(x => [x.id, x.depth_mean])) };
   const has = id => meta.planes.some(x => x.id === id);
   const skel = new Skeleton(space, ctx, has);
-  const motion = new Motion(skel, Number(Q.get('seed')) || (Math.random() * 1e9) | 0);
+  const seed = Number(Q.get('seed')) || (Math.random() * 1e9) | 0;
+  let motion;
+  if (V.motion === 'giant') {
+    const { Giant, configure } = await import('./giant.js');
+    configure(V);
+    motion = new Giant(skel, seed);
+  } else {
+    configureFlyer(V);
+    motion = new Motion(skel, seed);
+  }
+  const eyePlane = V.eye?.plane ?? 'neck', eyeColor = V.eye?.color ?? [1.6, .45, 1.8];
+  const crossShadow = new Set(V.cross_shadow || []);
   const planes = [];
   const shadowMat = new Material3D({ alphaMode: 'mask', alpha: 0, doubleSided: true });
   for (const p of PLANES) {
@@ -120,7 +141,7 @@ async function main() {
     const [img, nrm, px, dp] = await Promise.all([tex(`${DIR}${p.id}.png`), tex(`${DIR}${p.id}_n.png`), pixels(`${DIR}${p.id}.png`), pixels(`${DIR}${p.id}_d.png`)]);
     const pl = buildPlane(p, m.box, channel(px, 3), channel(dp, 0), space, skel, ctx);
     const geometry = new Geometry3D({ positions: Float32Array.from(pl.rest), normals: Float32Array.from(pl.nrm), uvs: pl.uvs, indices: pl.indices, dynamic: true, quantizeNormals: false });
-    const isNeck = p.id === 'neck';
+    const isNeck = p.id === eyePlane;
     // 'blend' keeps the painted edges soft (premultiplied, no alpha-test stair-steps); blended surfaces cast no
     // shadow, so an invisible 'mask' twin on the same geometry casts it (the shadow pass ignores textures anyway)
     const mat = new Material3D({
@@ -134,14 +155,14 @@ async function main() {
     if (isNeck && meta.eye) {
       const [ex, ey, er] = meta.eye, [x0, y0, x1, y1] = m.box;
       mat.data.eye = [(ex - x0) / (x1 - x0), (ey - y0) / (y1 - y0), er / (x1 - x0), 0];
-      mat.data.eyeColor = [1.6, .45, 1.8, (y1 - y0) / (x1 - x0)];
+      mat.data.eyeColor = [...eyeColor, (y1 - y0) / (x1 - x0)];
     }
     const mesh = new Mesh3D({ geometry, material: mat, castShadow: false, receiveShadow: true });
     card.addChild(mesh);
     planes.push({ p, pl, geometry, mat, mesh, caster });
   }
   window.__verts = planes.reduce((n, x) => n + x.pl.count, 0);
-  const neckMat = planes.find(x => x.p.id === 'neck').mat;
+  const neckMat = planes.find(x => x.p.id === eyePlane).mat;
   const clipped = [wallMat, bgMat, ...planes.map(x => x.mat)];
   const clipWin = [aL, aT, aL + aW, aT - aH];
   const updateClip = () => {
@@ -204,7 +225,7 @@ async function main() {
     // while the wings cross the card plane, a tip a hair behind the face would shadow the face through the depth
     // bias (a dark wedge on the frame); the wing casters sit out the crossing
     const crossing = motion.P[2] > .03 && motion.P[2] < .45;
-    for (const x of planes) if (x.p.id.startsWith('wing')) x.caster.castShadow = !crossing;
+    for (const x of planes) if (crossShadow.has(x.p.id)) x.caster.castShadow = !crossing;
     // summon: the art window flares once as the dragon leaves it
     if (bgMat.emissive) bgMat.emissive.strength = .5 + motion.flash * 1.4;
     bloom.intensity = .7 + motion.flash * .5;
