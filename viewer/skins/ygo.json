@@ -1,0 +1,40 @@
+{
+  "_note": "皮肤 token v3（2026-12-10 用户确认）。查看器把这些字段写成 CSS 变量（viewer/skin.js），骨架 style.css 只读变量。",
+  "id": "ygo",
+  "label": "黑曜石",
+  "tone": "dark",
+  "color": {
+    "ink": "#13110E",
+    "ink2": "#1B1814",
+    "fg": "#EDE5D3",
+    "muted": "rgba(237,229,211,.56)",
+    "line": "rgba(237,229,211,.12)",
+    "line2": "rgba(237,229,211,.22)",
+    "material": "#B39256",
+    "materialDim": "rgba(179,146,86,.42)",
+    "accent": "#2F56A6",
+    "accentFg": "#EDE5D3",
+    "accentSoft": "rgba(47,86,166,.22)",
+    "onWall": "#EDE5D3",
+    "scrim": "8,7,5"
+  },
+  "font": {
+    "display": { "stack": "\"Cinzel\",\"Marcellus SC\",\"Trajan Pro\",serif", "weight": 600, "italic": false, "case": "uppercase", "tracking": ".14em" },
+    "text": { "stack": "\"Shippori Mincho B1\",\"Noto Serif SC\",\"Songti SC\",\"Hiragino Mincho ProN\",serif" },
+    "cjk": { "stack": "\"Noto Serif SC\",\"Shippori Mincho B1\",\"Songti SC\",\"PingFang SC\",\"Hiragino Sans GB\",\"Microsoft YaHei\",sans-serif" },
+    "mono": { "stack": "\"JetBrains Mono\",ui-monospace,\"SF Mono\",Menlo,monospace" }
+  },
+  "material": {
+    "panelBg": "rgba(19,17,14,.80)",
+    "panelTexture": { "src": "skins/stone.jpg", "blend": "overlay", "opacity": 0.4, "tile": 360 },
+    "panelBlur": 14,
+    "panelEdge": "inset 0 0 0 1px rgba(237,229,211,.12), inset 0 0 0 5px rgba(179,146,86,.42)",
+    "rowBg": "rgba(237,229,211,.05)",
+    "rowFill": "rgba(237,229,211,.07)",
+    "radius": { "panel": 3, "control": 2, "thumb": 2 }
+  },
+  "icon": { "set": "hieroglyph-line", "stroke": 1.35, "levelGlyph": "star5", "ornament": "winged-disc" },
+  "wallpaper": { "darken": 0.62, "blur": 2, "saturate": 0.65, "vignette": true, "fallback": null },
+  "motion": { "ease": "cubic-bezier(.22,.7,.18,1)", "base": 0.8, "summon": 1.2, "control": 0.2 },
+  "loader": { "mark": "winged-disc" }
+}
