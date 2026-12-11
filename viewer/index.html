@@ -2,62 +2,142 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>決闘者の卡册 · YGO 2.5D Holo</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Holo Card Forge</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23B39256' stroke-width='1.6'%3E%3Crect x='6' y='3' width='12' height='18' rx='2'/%3E%3C/svg%3E">
+<link rel="preload" href="fonts/cinzel-600.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="style.css">
+<script>
+  // Before first paint: guess the tone so the page does not flash the wrong ground; never stay hidden.
+  (function () {
+    var q = new URLSearchParams(location.search), s = q.get('skin');
+    try { s = s || localStorage.getItem('hcf-skin'); } catch (e) {}
+    document.documentElement.dataset.tone = s === 'neutral' ? 'light' : 'dark';
+    setTimeout(function () { document.documentElement.classList.add('skinned'); }, 2500);
+  })();
+</script>
 </head>
 <body>
-<header class="top">
-  <div class="brand">
-    <span class="kicker">DUEL MONSTERS · 2.5D HOLO</span>
-    <h1>決闘者の卡册</h1>
-  </div>
-  <p class="hint">倾斜卡片，看怪兽从卡图里浮出来</p>
-</header>
 
-<main id="gallery" class="gallery" aria-label="卡册"></main>
+<div class="loader" id="loader" aria-hidden="true"><svg viewBox="0 0 220 40" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" data-mark></svg><div class="ct mono" id="ct">01</div></div>
 
-<section id="detail" class="detail" hidden aria-label="卡牌详情">
-  <button class="close" id="close" aria-label="返回卡册">← 卡册</button>
-  <div class="stage" id="stage" tabindex="0" aria-label="拖拽倾斜，点击翻面">
+<nav class="rail" aria-label="导航">
+  <a href="#" class="brand" data-go="top" aria-label="Holo Card Forge" data-i="brand"></a>
+  <a href="#" class="on" data-go="binder" aria-label="卡册" title="卡册" data-i="binder"></a>
+  <a href="#" data-go="finish" aria-label="工艺" title="工艺" data-i="finish"></a>
+  <a href="#" data-go="params" aria-label="参数" title="参数" data-i="params"></a>
+  <a href="#" data-go="forge" aria-label="Skill" title="Skill" data-i="skill"></a>
+  <span class="sp"></span>
+  <a class="ext" href="https://github.com/nemoaigc/holo-card-forge/stargazers" target="_blank" rel="noopener" aria-label="Star" title="Star" data-i="star"></a>
+  <a class="ext" href="https://github.com/nemoaigc/holo-card-forge" target="_blank" rel="noopener" aria-label="GitHub" title="GitHub" data-i="git"></a>
+</nav>
+
+<main>
+<section class="viewer" id="viewer" aria-label="查看器">
+  <div class="wall" id="wall" aria-hidden="true"><i></i><i></i></div>
+
+  <header class="top">
+    <a href="#" class="brand" data-go="top" aria-label="Holo Card Forge" data-i="brand"></a>
+    <div class="r">
+      <a class="btn" href="https://github.com/nemoaigc/holo-card-forge/stargazers" target="_blank" rel="noopener"><span data-i="star" class="ib"></span>Star</a>
+      <button class="ico" id="menu" aria-label="参数" aria-expanded="false" aria-controls="panel" data-i="menu"></button>
+    </div>
+  </header>
+
+  <div class="hint" id="hint">拖动 · 旋转</div>
+  <div class="status mono" id="status" role="status"></div>
+
+  <div class="stage" id="stage" tabindex="0" aria-label="拖动旋转，点击翻面">
     <div class="card3d" id="card3d">
-      <div class="face front"><canvas id="canvas"></canvas></div>
-      <div class="face back"><img id="back" alt="卡背"></div>
-    </div>
-    <div class="status" id="status"></div>
-  </div>
-  <aside class="panel" id="panel">
-    <div class="title">
-      <div>
-        <div class="name-zh" id="nameZh"></div>
-        <div class="name-ja" id="nameJa"></div>
+      <div class="face front">
+        <canvas id="canvas"></canvas>
+        <img class="flat" id="flat" alt="" hidden>
+        <span class="fx" id="fx" hidden></span>
+        <span class="sheen" id="sheen" hidden></span>
       </div>
-      <span class="rarity" id="rarity"></span>
+      <div class="face back"><img id="back" alt="" hidden><span class="backmark" data-i="brand"></span></div>
     </div>
-    <div class="finish-head">卡面工艺 <span id="finishEn"></span></div>
-    <div class="finishes" id="finishes" role="radiogroup" aria-label="卡面工艺"></div>
-    <div id="textGroup">
-      <div class="finish-head">文字特效 <span id="textEn"></span></div>
-      <div class="finishes modes" id="textModes" role="radiogroup" aria-label="文字特效"></div>
-      <label class="ctl"><span>Text float 文字浮起</span><input type="range" id="textFloat" min="0" max="1" step="0.01" value="0.6"><output for="textFloat"></output></label>
-      <label class="ctl"><span>Wobble 跟随抖动</span><input type="range" id="wobble" min="0" max="1" step="0.01" value="0.6"><output for="wobble"></output></label>
+  </div>
+
+  <div class="summon" id="summon">
+    <span class="rule"></span>
+    <div class="who">
+      <div class="stars" id="stars"></div>
+      <div class="nm" id="nm"></div>
+      <div class="nm-ja" id="nmja"></div>
     </div>
-    <label class="ctl"><span>Depth 深度</span><input type="range" id="depth" min="-3" max="3" step="0.05" value="1.5"><output for="depth"></output></label>
-    <label class="ctl"><span>Contour glow 轮廓光</span><input type="range" id="glow" min="0" max="3" step="0.05" value="0.25"><output for="glow"></output></label>
-    <label class="ctl"><span>Foil 镭射</span><input type="range" id="foil" min="0" max="1" step="0.01" value="0.85"><output for="foil"></output></label>
-    <label class="ctl"><span>Background 背景视差</span><input type="range" id="bgPar" min="0" max="1" step="0.01" value="1"><output for="bgPar"></output></label>
-    <div class="buttons">
-      <button id="motion">启用体感</button>
-      <button id="recenter">回正</button>
-      <button id="flip">翻面</button>
-      <button id="anim" aria-pressed="true">动态</button>
-      <button id="replay">重播入场</button>
-      <button id="sway" aria-pressed="true">自动摆动</button>
-      <button id="inspect" aria-pressed="false">检查模式</button>
+    <div class="stat" id="stat"></div>
+    <span class="rule r"></span>
+  </div>
+
+  <aside class="panel" id="panel" aria-label="卡册与参数">
+    <div class="scroll" id="scroll">
+      <button class="sheetH" id="sheetH" aria-label="展开" aria-expanded="false" aria-controls="panel"></button>
+      <div class="tabs" role="tablist">
+        <button role="tab" id="tabBinder" aria-selected="true" aria-controls="vBinder" class="on">卡册</button>
+        <button role="tab" id="tabTheme" aria-selected="false" aria-controls="vTheme">主题</button>
+      </div>
+
+      <div id="vBinder" role="tabpanel" aria-labelledby="tabBinder">
+        <div class="thumbs" id="thumbs" role="radiogroup" aria-label="卡册"></div>
+        <div class="title"><div><h1 id="tja"></h1><p id="tzh"></p></div><span class="tag" id="tag"></span></div>
+        <div class="h" id="hFin"><span>工艺</span><span class="v" id="finV"></span></div>
+        <div class="fin" id="fin" role="radiogroup" aria-label="工艺"></div>
+        <div id="textGroup">
+          <div class="h"><span>文字特效</span></div>
+          <div class="chips" id="chips" role="radiogroup" aria-label="文字特效"></div>
+        </div>
+        <div class="h p" id="hPar"><span>参数</span></div>
+        <div class="rows" id="rows"></div>
+        <div class="chips tg" id="toggles"></div>
+      </div>
+
+      <div id="vTheme" role="tabpanel" aria-labelledby="tabTheme" hidden>
+        <div class="themes" id="themes" role="radiogroup" aria-label="主题"></div>
+        <div class="h"><span>皮肤</span></div>
+        <div class="chips" id="skins" role="radiogroup" aria-label="皮肤"></div>
+      </div>
     </div>
-    <p class="foot">拖拽倾斜 · 点击翻面 · 方向键微调 · Esc 返回</p>
+    <div class="foot">
+      <button class="btn pri" id="copy"><span data-i="link" class="ib"></span><span id="copyL">复制参数链接</span></button>
+      <button class="btn" id="recenter">回正</button>
+    </div>
   </aside>
 </section>
+
+<section class="forge" id="forge" aria-labelledby="fh">
+  <svg class="orn2" viewBox="0 0 180 30" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" aria-hidden="true" data-orn></svg>
+  <h2 id="fh">Forge your own</h2>
+  <div class="sub">做你的卡</div>
+  <ol class="route">
+    <li><span class="nd" data-i="scan"></span>扫描</li>
+    <li><span class="nd" data-i="frame"></span>卡框</li>
+    <li class="ai"><span class="nd" data-i="finish"></span><span class="mono">NB3 × 4</span></li>
+    <li><span class="nd" data-i="mask"></span>遮罩</li>
+    <li><span class="nd" data-i="eye"></span><span class="mono">WebGL</span></li>
+  </ol>
+  <div class="tabl">
+    <div class="slab star">
+      <h3><span data-i="star"></span>Star</h3>
+      <span class="repo">nemoaigc/holo-card-forge</span>
+      <a class="btn pri" href="https://github.com/nemoaigc/holo-card-forge" target="_blank" rel="noopener"><span data-i="star" class="ib"></span>Star on GitHub</a>
+    </div>
+    <div class="slab">
+      <h3><span data-i="params"></span>本地运行</h3>
+<pre>git clone …/holo-card-forge
+pip install -r requirements.txt
+python3 pipeline/run_all.py
+python3 pipeline/serve.py</pre>
+    </div>
+    <div class="slab">
+      <h3><span data-i="skill"></span>Skill</h3>
+<pre>cp -R skills/holo-card-forge \
+  ~/.claude/skills/
+<i>›</i> 用 holo-card-forge 做一套塔罗主题</pre>
+    </div>
+  </div>
+</section>
+</main>
 
 <script type="module" src="app.js"></script>
 </body>
