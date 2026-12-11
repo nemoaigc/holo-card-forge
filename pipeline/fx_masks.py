@@ -55,11 +55,11 @@ def blur(a, sigma):
     return out
 
 
-def split_text(rgb, alpha, w, h, art_rect):
+def split_text(rgb, alpha, w, h, art_rect, name_band=NAME_BAND):
     """Peel printed lettering off the frame: returns (clean frame RGB, text RGBA)."""
     ink = np.zeros((h, w), np.float32)
     raw = np.zeros((h, w), np.float32)
-    nx0, ny0, nx1, ny1 = (round(v * s) for v, s in zip(NAME_BAND, (w, h, w, h)))
+    nx0, ny0, nx1, ny1 = (round(v * s) for v, s in zip(name_band, (w, h, w, h)))
     ink[ny0:ny1, nx0:nx1], raw[ny0:ny1, nx0:nx1] = ink_mask(rgb, nx0, ny0, nx1, ny1, h)
     lx0, lx1 = round(w * .04), round(w * .96)
     ly0, ly1 = art_rect[1] + art_rect[3] + round(h * .006), round(h * .975)
@@ -87,8 +87,8 @@ def split_text(rgb, alpha, w, h, art_rect):
     return clean, text
 
 
-def name_mask(rgb, w, h):
-    x0, y0, x1, y1 = (round(v * s) for v, s in zip(NAME_BAND, (w, h, w, h)))
+def name_mask(rgb, w, h, name_band=NAME_BAND):
+    x0, y0, x1, y1 = (round(v * s) for v, s in zip(name_band, (w, h, w, h)))
     band = Image.fromarray(rgb[y0:y1, x0:x1].astype(np.uint8))
     lum = band.convert("L")
     k = max(3, (h // 140) | 1)
@@ -146,7 +146,9 @@ def fx_masks(entry, cards=CARDS):
         w, h = meta["width"], meta["height"]
         ui = np.asarray(Image.open(job / "layers/ui.png").convert("RGBA"), np.float32)
         rgb, alpha = ui[..., :3], ui[..., 3] / 255
-        name, name_rect = name_mask(rgb, w, h)
+        # a long name (English print) runs past the default band: manifest "name_band" overrides it per card
+        band = tuple(entry.get("name_band", NAME_BAND))
+        name, name_rect = name_mask(rgb, w, h, band)
         tb = text_box(rgb, w, h, meta["art_rect"])
         box = np.zeros((h, w), np.float32)
         box[tb[1]:tb[1] + tb[3], tb[0]:tb[0] + tb[2]] = 1
@@ -159,7 +161,7 @@ def fx_masks(entry, cards=CARDS):
         overlay = Image.fromarray((np.clip(fx, 0, 1) * 255).astype(np.uint8), "RGB")
         Image.blend(review, overlay, .55).save(job / "review/fx.png")
 
-        clean, text = split_text(rgb, alpha, w, h, meta["art_rect"])
+        clean, text = split_text(rgb, alpha, w, h, meta["art_rect"], band)
         Image.fromarray(np.concatenate([clean, (alpha * 255)[..., None]], -1).round().astype(np.uint8), "RGBA").save(job / "layers/ui_clean.png")
         Image.fromarray(text.round().astype(np.uint8), "RGBA").save(job / "layers/text.png")
         meta["layers"]["ui_clean"] = "layers/ui_clean.png"

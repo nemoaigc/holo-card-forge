@@ -1,0 +1,363 @@
+// PixiJS 3D experiment: a monster as lit, shadow-casting depth planes leaning out of a recessed art window.
+// The card comes from #slug or ?card=slug (default Blue-Eyes); its rig, plane stack and behaviour kit from
+// cards/pixi3d/<slug>.json (viewer section).
+// ?finish=common|secret  ?seed=n  ?renderer=webgl|webgpu  ?spine=1 (local Spine data only)  ?capture=1  ?pose=rx,ry  ?relit=0
+import { Container3D, DirectionalLight, Geometry3D, Material3D, Mesh3D, PlaneGeometry, View3D } from '@pixi/3d';
+import { BloomEffect } from '@pixi/3d/extras';
+import { Application, Assets, Texture } from 'pixi.js';
+import { Particles } from './particles.js';
+import { foilBit, windowClipBit } from './holo.js';
+import { configure as configureFlyer, Motion } from './motion.js';
+import { buildPlane, CAM_Z, CARD_W, configure as configureRig, makeField, makeSpace, PLANES, Skeleton, skin } from './rig.js';
+
+const Q = new URLSearchParams(location.search);
+const SLUG = location.hash.slice(1) || Q.get('card') || 'blue-eyes-white-dragon';
+const CFG = `../../cards/pixi3d/${SLUG}.json`;
+addEventListener('hashchange', () => location.reload());
+const JOB = `../../cards/jobs/${SLUG}/`;
+const DIR = `${JOB}layers/pixi3d/`;
+const CAPTURE = Q.has('capture');
+const D = .6;                                  // window recess depth (world units; card width = 2)
+const DEG = Math.PI / 180;
+// share of the painted colour the dragon shows unlit; the rest comes from the lights (keeps the printed tone)
+const DRAGON_SELF = Number(new URLSearchParams(location.search).get('self')) || .1;
+
+const eyeBit = {
+  name: 'dragonEye',
+  bindings: { material: { eye: 'vec4<f32>', eyeColor: 'vec4<f32>' } },
+  gl: { fragment: { material: `{
+    float d = length((vUV - material.eye.xy) * vec2(1., material.eyeColor.w)) / material.eye.z;
+    emissive += material.eyeColor.rgb * material.eye.w * exp(-d * d * 2.);
+  }` } },
+  gpu: { fragment: { material: `{
+    let d = length((input.vUV - material.eye.xy) * vec2<f32>(1., material.eyeColor.w)) / material.eye.z;
+    emissive += material.eyeColor.rgb * material.eye.w * exp(-d * d * 2.);
+  }` } },
+};
+
+function pixels(url) {
+  return new Promise((ok, fail) => {
+    const img = new Image();
+    img.onload = () => {
+      const c = document.createElement('canvas');
+      c.width = img.width; c.height = img.height;
+      const g = c.getContext('2d', { willReadFrequently: true });
+      g.drawImage(img, 0, 0);
+      const d = g.getImageData(0, 0, img.width, img.height).data;
+      ok({ w: img.width, h: img.height, d });
+    };
+    img.onerror = () => fail(new Error('load ' + url));
+    img.src = url;
+  });
+}
+const channel = (px, k) => { const o = new Uint8Array(px.w * px.h); for (let i = 0; i < o.length; i++) o[i] = px.d[i * 4 + k]; return o; };
+
+async function main() {
+  const stage = document.getElementById('stage');
+  const meta = await fetch(DIR + 'layers.json').then(r => {
+    if (!r.ok) throw new Error('缺少分层：python3 pipeline/pixi3d_layers.py');
+    return r.json();
+  });
+  const cfg = await fetch(CFG).then(r => {
+    if (!r.ok) throw new Error('缺少配置：cards/pixi3d/' + SLUG + '.json');
+    return r.json();
+  });
+  const V = cfg.viewer;
+  configureRig(V);
+  if (V.title) document.title = `${V.title} · PixiJS 3D`;
+  document.querySelector('.bar a')?.setAttribute('href', `../#${SLUG}`);
+  // ?window=0: the old art_rect cut (review only: what the card looked like before the window was detected)
+  const OLDWIN = Q.get('window') === '0' && meta.window;
+  if (OLDWIN) { delete meta.window; delete meta.bg_box; }
+  const space = makeSpace(meta);
+  const dpr = Number(Q.get('dpr')) || Math.min(2, devicePixelRatio || 1);
+  const app = new Application();
+  await app.init({
+    preference: Q.get('renderer') || 'webgpu', resizeTo: stage, antialias: true,
+    backgroundAlpha: 0, resolution: dpr, autoDensity: true, autoStart: !CAPTURE,
+  });
+  stage.appendChild(app.canvas);
+  document.body.dataset.renderer = app.renderer.name;
+
+  const bloom = new BloomEffect({ intensity: .7, radius: .55 });
+  const view = new View3D({
+    autoResize: true, shadowQuality: 'high', shadowFilter: 'pcf-high', passes: [bloom],
+    environment: { skyColor: 0xdfe6ff, groundColor: 0x2c2638, intensity: .95 },
+  });
+  app.stage.addChild(view);
+  const particles = new Particles(app.stage, dpr);
+  const cam = view.camera;
+  cam.fov = 28;
+  cam.position.set(0, 0, CAM_Z);
+  cam.lookAt({ x: 0, y: 0, z: 0 });
+  const camTarget = { x: 0, y: 0, z: 0 };
+  const LOW = { y: 1.1, back: -.5, look: .12, fov: 2 };
+  const smoothstep = t => { t = Math.max(0, Math.min(1, t)); return t * t * (3 - 2 * t); };
+
+  const sun = new DirectionalLight({ color: 0xfff3e2, intensity: 2.7, castShadow: true, shadow: { bias: .002, normalBias: .02 } });
+  sun.position.set(-2.6, 3.4, 6);
+  sun.lookAt({ x: 0, y: 0, z: 0 });
+  const rim = new DirectionalLight({ color: 0x9fb8ff, intensity: 1.3 });
+  rim.position.set(5, 1.5, 1.2);
+  rim.lookAt({ x: 0, y: 0, z: 0 });
+  view.root.addChild(sun, rim);
+
+  const card = new Container3D();
+  view.root.addChild(card);
+  const tex = url => Assets.load(url);
+  const finishOn = (Q.get('finish') || 'secret') === 'secret';
+
+  // ---- card face (frame + text) with the art window cut out, recessed window box, background ----
+  const [faceT, fxT, bgT, bgNT] = await Promise.all([OLDWIN ? 'face_artrect.png' : 'face.png', '../fx.png', meta.window ? 'bg.png' : '../background.png', 'bg_n.png'].map(f => tex(DIR + f)));
+  const faceMat = new Material3D({ baseColorTexture: faceT, alphaMode: 'mask', roughness: .42, metallic: .35, extraBits: [foilBit] });
+  faceMat.textures.foilMask = fxT;
+  faceMat.data.foilMix = [1, 1, .35, space.H / CARD_W];
+  const face = new Mesh3D({ geometry: new PlaneGeometry({ width: CARD_W, height: space.H, flipV: true }), material: faceMat, castShadow: false });
+  card.addChild(face);
+
+  const [aL, aT, aW, aH] = space.win, cx = aL + aW / 2, cy = aT - aH / 2;
+  const [bL, bT, bW, bH] = space.bgRect;
+  const wallMat = new Material3D({ baseColor: 0x2a2a36, roughness: .85, metallic: 0, extraBits: [windowClipBit] });
+  const clippedExtra = [];
+  const wall = (w, h, pos, rot) => card.addChild(new Mesh3D({ geometry: new PlaneGeometry({ width: w, height: h }), material: wallMat, position: pos, rotation: rot, castShadow: false }));
+  if (V.window_walls === 'background') {
+    // walls continue the background's own edge pixels toward the card face, so a wall seen at an angle (low camera,
+    // yaw) reads as the scene, not as a dark bar
+    const wallBg = new Material3D({ baseColorTexture: bgT, roughness: .8, doubleSided: true, emissive: { texture: bgT, color: 0xffffff, strength: .5 }, extraBits: [windowClipBit] });
+    const e = .015, B = aT - aH, R = aL + aW;
+    const quad = (P, UV, n) => card.addChild(new Mesh3D({ castShadow: false, material: wallBg, geometry: new Geometry3D({
+      positions: Float32Array.from(P.flat()), normals: Float32Array.from([n, n, n, n].flat()), uvs: Float32Array.from(UV.flat()),
+      indices: new Uint32Array([0, 1, 2, 0, 2, 3]) }) }));
+    quad([[aL, aT, 0], [aL, aT, -D], [aL, B, -D], [aL, B, 0]], [[e, 0], [0, 0], [0, 1], [e, 1]], [1, 0, 0]);
+    quad([[R, aT, 0], [R, B, 0], [R, B, -D], [R, aT, -D]], [[1 - e, 0], [1 - e, 1], [1, 1], [1, 0]], [-1, 0, 0]);
+    quad([[aL, aT, 0], [R, aT, 0], [R, aT, -D], [aL, aT, -D]], [[0, e], [1, e], [1, 0], [0, 0]], [0, -1, 0]);
+    quad([[aL, B, 0], [aL, B, -D], [R, B, -D], [R, B, 0]], [[0, 1 - e], [0, 1], [1, 1], [1, 1 - e]], [0, 1, 0]);
+    clippedExtra.push(wallBg);
+  } else {
+    wall(D, aH, { x: aL, y: cy, z: -D / 2 }, { x: 0, y: Math.PI / 2, z: 0 });
+    wall(D, aH, { x: aL + aW, y: cy, z: -D / 2 }, { x: 0, y: -Math.PI / 2, z: 0 });
+    wall(aW, D, { x: cx, y: aT, z: -D / 2 }, { x: Math.PI / 2, y: 0, z: 0 });
+    wall(aW, D, { x: cx, y: aT - aH, z: -D / 2 }, { x: -Math.PI / 2, y: 0, z: 0 });
+  }
+  const bgMat = new Material3D({ baseColorTexture: bgT, normalTexture: bgNT, roughness: .75, emissive: { texture: bgT, color: 0xffffff, strength: .5 }, extraBits: [foilBit, windowClipBit] });
+  bgMat.data.foilMix = [.34, .33, .33, bH / bW];
+  const bg = new Mesh3D({ geometry: new PlaneGeometry({ width: bW, height: bH, flipV: true }), material: bgMat, position: { x: bL + bW / 2, y: bT - bH / 2, z: -D }, castShadow: false });
+  card.addChild(bg);
+
+  // ---- the dragon: skinned depth planes ----
+  const ctx = { mean: Object.fromEntries(meta.planes.map(x => [x.id, x.depth_mean])) };
+  if (V.weights) ctx.field = makeField(V.weights, meta);      // weighted mesh (smooth joints) instead of cutouts
+  const has = id => meta.planes.some(x => x.id === id);
+  const skel = new Skeleton(space, ctx, has);
+  const seed = Number(Q.get('seed')) || (Math.random() * 1e9) | 0;
+  let motion;
+  if (V.motion === 'giant') {
+    const { Giant, configure } = await import('./giant.js');
+    configure(V);
+    motion = new Giant(skel, seed);
+  } else {
+    configureFlyer(V);
+    motion = new Motion(skel, seed);
+  }
+  const eyePlane = V.eye?.plane ?? 'neck', eyeColor = V.eye?.color ?? [1.6, .45, 1.8];
+  const crossShadow = new Set(V.cross_shadow || []);
+  const planes = [];
+  const shadowMat = new Material3D({ alphaMode: 'mask', alpha: 0, doubleSided: true });
+  for (const p of PLANES) {
+    const m = meta.planes.find(x => x.id === p.id);
+    if (!m) continue;                  // this cache has the other plane set (rigid layers or rig segments)
+    const [img, nrm, px, dp] = await Promise.all([tex(`${DIR}${p.id}.png`), tex(`${DIR}${p.id}_n.png`), pixels(`${DIR}${p.id}.png`), pixels(`${DIR}${p.id}_d.png`)]);
+    const pl = buildPlane(p, m.box, channel(px, 3), channel(dp, 0), space, skel, ctx);
+    const geometry = new Geometry3D({ positions: Float32Array.from(pl.rest), normals: Float32Array.from(pl.nrm), uvs: pl.uvs, indices: pl.indices, dynamic: true, quantizeNormals: false });
+    const isNeck = p.id === eyePlane || p.over === eyePlane;   // an overlay on the eye plane glows too
+    // 'blend' keeps the painted edges soft (premultiplied, no alpha-test stair-steps); blended surfaces cast no
+    // shadow, so an invisible 'mask' twin on the same geometry casts it (the shadow pass ignores textures anyway)
+    const mat = new Material3D({
+      baseColorTexture: img, normalTexture: nrm, normalScale: .8, alphaMode: 'blend', doubleSided: true,
+      roughness: p.rough, metallic: .1, emissive: { texture: img, color: 0xffffff, strength: DRAGON_SELF },
+      extraBits: isNeck ? [foilBit, windowClipBit, eyeBit] : [foilBit, windowClipBit],
+    });
+    const caster = new Mesh3D({ geometry, material: shadowMat, castShadow: !p.over, receiveShadow: false });
+    if (!p.over) card.addChild(caster);
+    mat.data.foilMix = [.34, .33, .33, 1];
+    if (isNeck && meta.eye) {
+      const [ex, ey, er] = meta.eye, [x0, y0, x1, y1] = m.box;
+      mat.data.eye = [(ex - x0) / (x1 - x0), (ey - y0) / (y1 - y0), er / (x1 - x0), 0];
+      mat.data.eyeColor = [...eyeColor, (y1 - y0) / (x1 - x0)];
+    }
+    const mesh = new Mesh3D({ geometry, material: mat, castShadow: false, receiveShadow: true });
+    // blended meshes sort back to front by origin, and every plane's origin is the card's: with overlays the tie
+    // must resolve in stack order (base, its overlay, next base …), so each plane's origin steps forward a hair
+    if (V.summon_overlays) { mesh.position.z = planes.length * 5e-4; caster.position.z = mesh.position.z; }
+    card.addChild(mesh);
+    planes.push({ p, pl, geometry, mat, mesh, caster });
+  }
+  window.__verts = planes.reduce((n, x) => n + x.pl.count, 0);
+  if (Q.has('nomonster')) for (const x of planes) x.mesh.visible = x.caster.visible = false;   // review: the empty window
+  const eyeMats = planes.filter(x => x.p.id === eyePlane || x.p.over === eyePlane).map(x => x.mat);
+  const clipped = [wallMat, bgMat, ...clippedExtra, ...planes.map(x => x.mat)];
+  const clipWin = [aL, aT, aL + aW, aT - aH];
+  const updateClip = () => {
+    // card rotation R = Rz·Ry·Rx (Euler XYZ); world → local is Rᵀ. Columns of R from the node's world matrix.
+    const m = card.getGlobalTransform ? card.getGlobalTransform() : card.worldTransform;
+    const e = m.elements ?? m.data ?? m;
+    const r0 = [e[0], e[1], e[2], 0], r1 = [e[4], e[5], e[6], 0], r2 = [e[8], e[9], e[10], 0];   // local axes in world = rows of Rᵀ
+    const c = cam.position, C = [r0[0] * c.x + r0[1] * c.y + r0[2] * c.z, r1[0] * c.x + r1[1] * c.y + r1[2] * c.z, r2[0] * c.x + r2[1] * c.y + r2[2] * c.z, 0];
+    for (const mt of clipped) { mt.data.clipR0 = r0; mt.data.clipR1 = r1; mt.data.clipR2 = r2; mt.data.clipCam = C; mt.data.clipWin = clipWin; }
+  };
+
+  const setFinish = on => {
+    faceMat.data.foil = on ? .75 : 0; bgMat.data.foil = on ? .55 : 0;
+    for (const x of planes) x.mat.data.foil = 0;          // the dragon itself stays clean (foil on frame + art only)
+    document.querySelectorAll('[data-finish]').forEach(b => b.setAttribute('aria-pressed', String((b.dataset.finish === 'secret') === on)));
+  };
+  setFinish(finishOn);
+  document.querySelectorAll('[data-finish]').forEach(b => b.addEventListener('click', () => setFinish(b.dataset.finish === 'secret')));
+
+  // ---- optional Spine driver (local only, never shipped) ----
+  if (Q.get('spine') === '1') {
+    try {
+      const { createSpineDriver } = await import(new URL('../src/spine-driver.js', import.meta.url).href);
+      motion.spine = await createSpineDriver(JOB, SLUG, space, motion);
+      document.body.dataset.spine = '1';
+    } catch (e) { console.warn('Spine unavailable, own skeleton only:', e.message); document.body.dataset.spine = 'missing'; }
+  }
+
+  // ---- input: tilt follows the pointer, hover/click bursts out ----
+  const rot = { x: 0, y: 0, tx: 0, ty: 0 };
+  const pose = Q.get('pose')?.split(',').map(Number);
+  let lastInput = -1e9;
+  stage.addEventListener('pointermove', e => {
+    const r = stage.getBoundingClientRect();
+    const u = (e.clientX - r.left) / r.width * 2 - 1, v = (e.clientY - r.top) / r.height * 2 - 1;
+    rot.ty = u * 24; rot.tx = v * 16; lastInput = performance.now();
+    motion.pointer = [u, v];
+  });
+  stage.addEventListener('pointerleave', () => { motion.pointer = null; });
+  stage.addEventListener('click', () => motion.poke());
+
+  const prof = window.__prof = { ms: 0, verts: 0 };
+  const frame = (dt, now) => {
+    const t0 = performance.now();
+    if (!pose && !CAPTURE && now - lastInput > 2500) {
+      const a = motion.camK != null ? 1 - .55 * motion.camK : 1;     // a planar giant is kept nearly face-on
+      rot.tx = Math.sin(now / 1500) * 8 * a; rot.ty = Math.sin(now / 2100) * 18 * a;
+    }
+    const k = 1 - Math.exp(-dt * 7);
+    rot.x += (rot.tx - rot.x) * k; rot.y += (rot.ty - rot.y) * k;
+    // a giant striking at the viewer turns the card face-on (a planar arm swung forward reads as paper at a yaw)
+    card.rotation.set(rot.x * DEG, rot.y * DEG * (1 - .75 * (motion.faceOn || 0)), 0);
+    motion.spine?.update(dt);
+    motion.step(dt);
+    skel.update();
+    for (const x of planes) {
+      skin(x.pl, x.geometry.positions, x.geometry.normals);
+      x.geometry.attributes.aPosition.buffer.update();
+      x.geometry.attributes.aNormal.buffer.update();
+    }
+    prof.ms += (performance.now() - t0 - prof.ms) * .05;
+    for (const m of eyeMats) {
+      const eye = m.data.eye;
+      if (eye) m.data.eye = [eye[0], eye[1], eye[2], .4 + motion.glow * 3.2];
+    }
+    // while the wings cross the card plane, a tip a hair behind the face would shadow the face through the depth
+    // bias (a dark wedge on the frame); the wing casters sit out the crossing
+    const crossing = motion.P[2] > .03 && motion.P[2] < .45;
+    for (const x of planes) if (crossShadow.has(x.p.id)) x.caster.castShadow = !crossing;
+    // summon: the art window flares once as the dragon leaves it
+    // summoned-look overlays fade in while the body leaves the card plane (the print in the card, one painting in front of it)
+    for (const x of planes) if (x.p.fade === 'out') {
+      if (Q.get('relit') === '0') { x.mesh.visible = false; continue; }   // review: the unrelit paint
+      const [a, b] = V.summon_fade || [.15, .55], u = Math.max(0, Math.min(1, (motion.P[2] - a) / (b - a)));
+      const k = u * u * (3 - 2 * u);
+      x.mat.data.baseColor = [1, 1, 1, k];
+      if (x.mat.emissive) x.mat.emissive.strength = DRAGON_SELF * k;
+      x.mesh.visible = k > .002;
+    }
+    const flash = motion.flashOut ?? motion.flash;
+    if (bgMat.emissive) bgMat.emissive.strength = .5 + flash * 1.4;
+    bloom.intensity = .7 + flash * .5;
+    if (motion.camK == null) cam.position.set(motion.shake.x * .03, motion.shake.y * .03, CAM_Z);
+    else {
+      // giant: the camera sinks and looks up while he is out (low angle); impacts kick the field of view
+      const k = smoothstep(motion.camK);
+      cam.position.set(motion.shake.x * .03, motion.shake.y * .03 - LOW.y * k, CAM_Z - LOW.back * k);
+      camTarget.y = LOW.look * k; camTarget.x = 0; camTarget.z = 0;
+      cam.lookAt(camTarget);
+      cam.fov = 28 + LOW.fov * k - 2.2 * motion.fovKick;
+      card.position.y = -.025 * motion.jolt;
+    }
+    updateClip();
+    if (motion.events?.length) for (const ev of motion.events.splice(0)) spawnImpact(ev);
+    particles.update(dt, toScreen);
+    // the sun drifts a little so the scales keep catching light even when the card is still
+    const st = motion.t;
+    sun.position.set(-2.6 + Math.sin(st * .23) * 1.2, 3.4 + Math.cos(st * .17) * .6, 6);
+    sun.lookAt({ x: 0, y: 0, z: 0 });
+  };
+  if (pose) { rot.x = rot.tx = pose[0]; rot.y = rot.ty = pose[1]; }
+
+  // ---- world ↔ screen, for particles and review close-ups ----
+  // card-local point of an art-px position carried by a bone (bone null: on the card face)
+  function cardLocal(id, X, Y) {
+    if (!id) return [space.x(X), space.y(Y), .01];
+    const b = skel.byId[id], z = b.pivot[2], k = (CAM_Z - z) / CAM_Z, M = b.world;
+    const p = [space.x(X) * k, space.y(Y) * k, z];
+    return [0, 1, 2].map(i => M.r[i * 3] * p[0] + M.r[i * 3 + 1] * p[1] + M.r[i * 3 + 2] * p[2] + M.t[i]);
+  }
+  function toWorld(q) {
+    const g = card.getGlobalTransform ? card.getGlobalTransform() : card.worldTransform;
+    const e = g.elements ?? g.data ?? g;
+    return [0, 1, 2].map(i => e[i] * q[0] + e[4 + i] * q[1] + e[8 + i] * q[2] + e[12 + i]);
+  }
+  // perspective projection of a world point with the camera's current look-at frame (CSS px)
+  function toScreen(w) {
+    const r = stage.getBoundingClientRect(), c = cam.position, t = camTarget;
+    let f = [t.x - c.x, t.y - c.y, t.z - c.z];
+    const fl = Math.hypot(...f); f = f.map(v => v / fl);
+    let rt = [f[1] * 0 - f[2] * 1, f[2] * 0 - f[0] * 0, f[0] * 1 - f[1] * 0];     // f × up(0,1,0)
+    const rl = Math.hypot(...rt); rt = rt.map(v => v / rl);
+    const up = [rt[1] * f[2] - rt[2] * f[1], rt[2] * f[0] - rt[0] * f[2], rt[0] * f[1] - rt[1] * f[0]];
+    const d = [w[0] - c.x, w[1] - c.y, w[2] - c.z];
+    const x = d[0] * rt[0] + d[1] * rt[1] + d[2] * rt[2], y = d[0] * up[0] + d[1] * up[1] + d[2] * up[2], z = d[0] * f[0] + d[1] * f[1] + d[2] * f[2];
+    const tf = Math.tan(cam.fov * DEG / 2);
+    return [r.width / 2 + x / (z * tf * r.width / r.height) * r.width / 2, r.height / 2 - y / (z * tf) * r.height / 2];
+  }
+  // impacts: dust rises where he stands, light bursts where a fist lands (kept sparse)
+  function spawnImpact(ev) {
+    const G = V.giant || {}, pts = ev.at === 'feet' ? (G.feet || []).map(p => ['root', ...p])
+      : ev.at === 'window' ? (G.window || []).map(p => [null, ...p])
+      : G.points?.[ev.at] ? [[ev.at, ...G.points[ev.at]]] : [];
+    for (const [id, X, Y] of pts) {
+      const w = toWorld(cardLocal(id, X, Y));
+      if (ev.dust) particles.burst('dust', w, Math.round(ev.dust / pts.length), ev.s || .5);
+      if (ev.spark) particles.burst('spark', w, Math.round(ev.spark / pts.length), ev.s || .5);
+    }
+  }
+
+  if (CAPTURE) {
+    window.cap = {
+      motion, rot,
+      step(dt, n = 1) { for (let i = 0; i < n; i++) frame(dt, 0); app.render(); },
+      setRot(x, y) { rot.x = rot.tx = x; rot.y = rot.ty = y; },
+      poke: () => motion.poke(), trigger: (n, A) => motion.trigger(n, A, 1),
+      auto(on) { motion.auto = on; },
+      pose(p) { motion.pose = p; },          // review: hold cutout joints at fixed angles (rad), null to release
+      // screen position (CSS px) of an art-px point carried by a bone, for review close-ups
+      screen(id, X, Y) {
+        const q = cardLocal(id, X, Y);
+        return [...toScreen(toWorld(q)), q[2]];
+      },
+      config: () => V,
+    };
+    frame(0, 0); app.render();
+    window.captureReady = true;
+  } else {
+    app.ticker.add(t => frame(Math.min(t.deltaMS, 50) / 1000, performance.now()));
+  }
+  // fps probe for perf runs
+  window.__fps = { frames: 0, t0: performance.now() };
+  app.ticker.add(() => { window.__fps.frames++; });
+}
+
+main().catch(e => { console.error(e); document.getElementById('err').textContent = e.message; window.captureError = e.message; });

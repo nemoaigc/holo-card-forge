@@ -1,4 +1,4 @@
-"""Serve the viewer locally, exposing ONLY viewer/, cards/jobs/, cards/originals/, the manifest and the card back.
+"""Serve the viewer locally, exposing ONLY viewer/, cards/jobs/, cards/originals/, cards/pixi3d/ (rig configs), the manifest and the card back.
 
 Never serve the repository root: it contains .env (API key) and the copyrighted source scans.
 """
@@ -19,7 +19,7 @@ from pipeline.common import CARDS, ROOT
 def allowed_paths():
     back = json.loads((CARDS / "manifest.json").read_text(encoding="utf-8")).get("back")
     files = {"/cards/manifest.json"} | ({f"/cards/source-hd/{back}"} if back else set())
-    return ("/viewer/", "/cards/jobs/", "/cards/originals/"), files
+    return ("/viewer/", "/cards/jobs/", "/cards/originals/", "/cards/pixi3d/"), files
 
 
 def is_allowed(path, prefixes, files):

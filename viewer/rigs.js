@@ -111,16 +111,40 @@ function pack(items, imgs, cores) {
 
 // Returns null when the card has no usable rig; otherwise { body, color, core, cores, parts, uniforms(t, anim), skel }.
 // skel (skeleton.json) is set for cards whose rig has a `skeleton` entry; holo.js then skins the parts as meshes.
+// Art-sized part images on the detected window's canvas (card.artShift, viewer/window2d.js).
+function padTo(img, sh) {
+  const c = document.createElement('canvas');
+  c.width = sh.ww; c.height = sh.wh;
+  c.getContext('2d').drawImage(img, sh.ox, sh.oy);
+  c.naturalWidth = sh.ww; c.naturalHeight = sh.wh;
+  return c;
+}
+
+// Motion presets are in art-window UV of the old art_rect; map them to the window's UV.
+function shiftMotion(m, sh) {
+  const out = {};
+  for (const [id, v] of Object.entries(m)) {
+    if (typeof v !== 'object' || !v.pivot) { out[id] = v; continue; }
+    out[id] = { ...v,
+      pivot: [(v.pivot[0]*sh.aw + sh.ox)/sh.ww, (v.pivot[1]*sh.ah + sh.oy)/sh.wh],
+      move: v.move && [v.move[0]*sh.aw/sh.ww, v.move[1]*sh.ah/sh.wh],
+      len: v.len && v.len*sh.aw/sh.ww };
+  }
+  return out;
+}
+
 export async function loadRig(slug, base, card) {
-  const motion = RIGS[slug], P = card.parts;
+  const sh = card.artShift;
+  const motion = sh && RIGS[slug] ? shiftMotion(RIGS[slug], sh) : RIGS[slug], P = card.parts;
   if (!motion || !P || !P.body || !Array.isArray(P.items)) return null;
   const items = P.items.filter(it => motion[it.id]).slice(0, MAX_PARTS);
   if (!items.length) return null;
   const [, , aw, ah] = card.art_rect;
+  const load = sh ? url => loadImage(url).then(img => padTo(img, sh)) : loadImage;
   const [body, imgs, cores] = await Promise.all([
-    loadImage(base + P.body),
-    Promise.all(items.map(it => loadImage(base + it.image))),
-    Promise.all(items.map(it => loadImage(base + it.core))),
+    load(base + P.body),
+    Promise.all(items.map(it => load(base + it.image))),
+    Promise.all(items.map(it => load(base + it.core))),
   ]);
   const atlas = pack(items, imgs, cores);
   const parts = items.map((it, i) => {

@@ -1,0 +1,19 @@
+{
+  "name": "holo-card-pixi3d",
+  "version": "1.0.0",
+  "description": "PixiJS 3D multi-plane experiment (Blue-Eyes)",
+  "scripts": {
+    "build": "esbuild src/main.js --bundle --format=esm --splitting --minify --target=es2022 --outdir=dist",
+    "watch": "esbuild src/main.js --bundle --format=esm --splitting --target=es2022 --outdir=dist --watch"
+  },
+  "license": "MIT",
+  "type": "module",
+  "dependencies": {
+    "@pixi/3d": "0.1.0",
+    "pixi.js": "8.23.0"
+  },
+  "private": true,
+  "devDependencies": {
+    "esbuild": "0.25.0"
+  }
+}

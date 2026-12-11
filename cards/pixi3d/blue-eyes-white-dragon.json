@@ -1,0 +1,323 @@
+{
+ "_note": "Per-card PixiJS 3D rig: outpaint (pipeline/full_character.py), riggable segments (pipeline/rig_parts.py), depth planes (pipeline/pixi3d_layers.py) and the viewer (viewer/pixi3d). Coordinates in art-window px.",
+ "full": {
+  "scale": 2.2,
+  "offset": [0.27, 0.31],
+  "prompt": "This is Blue-Eyes White Dragon from a Yu-Gi-Oh! card artwork, cut out on a transparent background. The painting was cropped by the card's art window: the wings, the tail and the hind leg end in straight cut lines. Outpaint the creature so the whole body is complete: both wings to their tips, the complete tail, both hind legs with claws. Continue the existing anatomy exactly: same proportions, perspective, scale, painting style, line art, colours and lighting. Keep every existing pixel of the dragon unchanged in the exact same position; do not redraw, restyle, move, rescale or re-centre it, and do not add anything that is not part of this dragon. Transparent background, no scenery, no shadow, no frame.{variant}",
+  "variants": [
+   "",
+   " Every straight cut line must disappear: the tail continues past its cut at the left and ends in a tapering tip; the lower edge of the left wing continues past its cut.",
+   " Every straight cut line must disappear, including on the tail, the left wing and the feet; keep all tips fully inside the canvas."
+  ]
+ },
+ "planes": [
+  {"id": "wing_far", "src": "parts/wing_r.png", "extend": "right"},
+  {"id": "wing_near", "src": "parts/wing_l.png", "extend": "left"},
+  {
+   "id": "tail",
+   "src": "parts/body.png",
+   "poly": [[-600, 740], [350, 735], [440, 805], [445, 955], [335, 995], [330, 1800], [-600, 1800]],
+   "under": [[-600, 700], [420, 700], [530, 800], [530, 980], [380, 1020], [350, 1800], [-600, 1800]]
+  },
+  {"id": "leg", "src": "parts/body.png", "poly": [[425, 975], [520, 945], [600, 985], [610, 1800], [415, 1800]]},
+  {"id": "torso", "src": "parts/body.png", "rest": true},
+  {
+   "id": "neck",
+   "src": "parts/body.png",
+   "poly": [[500, 120], [1030, 120], [1030, 445], [775, 435], [752, 560], [555, 575], [538, 425], [495, 385]]
+  },
+  {"id": "arm", "src": "parts/body.png", "poly": [[772, 690], [1170, 670], [1170, 905], [800, 905], [782, 800]]}
+ ],
+ "eye": {"detect": "magenta", "plane": "neck"},
+ "rig": {
+  "body_outside": [[-900, 830], [650, 830], [650, 2200], [-900, 2200]],
+  "order": ["tail_b", "tail_a", "foot", "shin", "thigh", "leg", "arm_fore", "arm_up", "torso", "neck", "jaw"],
+  "own": ["jaw", "neck", "arm_up", "arm_fore", "leg", "thigh", "shin", "foot", "tail_a", "tail_b"],
+  "layers": {
+   "tail_a": {
+    "poly": [[110, 700], [350, 735], [440, 805], [445, 955], [335, 995], [300, 962], [110, 962]],
+    "group": "tail",
+    "bone": "tail1",
+    "pivot": [440, 880]
+   },
+   "tail_b": {
+    "poly": [[110, 700], [110, 962], [300, 962], [335, 995], [300, 1060], [430, 1190], [-400, 1320], [-400, 700]],
+    "group": "tail",
+    "bone": "tail2",
+    "pivot": [110, 905]
+   },
+   "thigh": {
+    "poly": [
+     [225, 945], [270, 945], [310, 980], [405, 1000], [420, 1060], [405, 1100], [330, 1100], [290, 1070],
+     [255, 1035], [225, 1000]
+    ],
+    "group": "leg",
+    "bone": "leg_b",
+    "pivot": [390, 1040]
+   },
+   "shin": {
+    "poly": [
+     [195, 975], [240, 972], [262, 1000], [245, 1045], [215, 1098], [185, 1135], [150, 1150], [112, 1140],
+     [150, 1092], [188, 1028]
+    ],
+    "group": "leg",
+    "bone": "leg_b2",
+    "pivot": [245, 985]
+   },
+   "foot": {
+    "poly": [[150, 1105], [205, 1140], [185, 1260], [-120, 1270], [-120, 1180], [60, 1140], [112, 1120]],
+    "group": "leg",
+    "bone": "foot_b",
+    "pivot": [155, 1135]
+   },
+   "leg": {"poly": [[425, 975], [520, 945], [600, 985], [610, 1800], [415, 1800]], "bone": "body"},
+   "arm_up": {
+    "poly": [[795, 688], [905, 688], [915, 730], [905, 785], [918, 866], [880, 882], [815, 872], [795, 800]],
+    "group": "arm",
+    "bone": "arm1",
+    "pivot": [850, 700]
+   },
+   "arm_fore": {
+    "poly": [[905, 785], [990, 735], [1050, 670], [1170, 660], [1170, 890], [1040, 890], [975, 862], [918, 866]],
+    "group": "arm",
+    "bone": "arm2",
+    "pivot": [905, 825]
+   },
+   "neck": {
+    "poly": [[500, 120], [1030, 120], [1030, 445], [775, 435], [752, 560], [555, 575], [538, 425], [495, 385]],
+    "bone": "neck",
+    "group": "head"
+   },
+   "jaw": {
+    "poly": [
+     [745, 345], [800, 300], [850, 295], [900, 310], [965, 330], [970, 425], [900, 428], [820, 398], [760, 402],
+     [730, 392]
+    ],
+    "bone": "jaw",
+    "cap": 0,
+    "pivot": [760, 350]
+   },
+   "torso": {"bone": "body"}
+  },
+  "chain": {"tail_a": ["tail_b"], "thigh": ["shin", "foot"], "shin": ["foot"], "arm_up": ["arm_fore"]},
+  "cap": 70,
+  "groups": {
+   "tail": "the tail of the dragon. It is cut out of the painting: the hind leg that crossed in front of the tail and the body that covered the tail's root were removed, leaving gaps. Repaint the tail as one complete continuous tail: close every gap so the tail runs smoothly through where the leg was, its pointed tip included, and continue the root of the tail about 120 pixels further to the right as it runs into the hips",
+   "leg": "the hind leg of the dragon (thigh, lower leg and clawed foot). It is cut out of the painting: the body that covered the top of the thigh was removed. Repaint the hind leg complete: continue the top of the thigh about 120 pixels further up and to the right as it runs into the hip, and fill any gap between thigh, lower leg and foot",
+   "head": "the head and neck of the dragon. The lower jaw was cut out of the painting and removed, leaving an empty gap below the upper jaw. Paint what shows when the lower jaw is gone: the inside of the wide open mouth (dark mouth interior, tongue and throat in deep shadow) filling the whole gap, joined to the underside of the head and the top of the throat. Do not paint a lower jaw or lower teeth",
+   "arm": "the front arm of the dragon (upper arm, forearm and clawed hand). It is cut out of the painting: the chest that covered the shoulder was removed. Repaint the arm complete: continue the top of the upper arm about 120 pixels further up as it runs into the shoulder under the chest, and fill the inside of the elbow so upper arm and forearm overlap in one continuous limb"
+  },
+  "underlay": "neck"
+ },
+ "viewer": {
+  "motion": "flyer",
+  "bones": [
+   ["root", null, [650, 860], [650, 780]], ["body", "root", [520, 939], [677, 678]],
+   ["chest", "body", [677, 678], [703, 548]], ["neck1", "chest", [690, 561], [611, 417]],
+   ["neck2", "neck1", [611, 417], [637, 319]], ["head", "neck2", [637, 319], [989, 170]],
+   ["jaw", "head", [760, 350], [960, 400]], ["arm1", "chest", [850, 700], [905, 825]],
+   ["arm2", "arm1", [905, 825], [1080, 760]], ["tail1", "body", [440, 880], [110, 905]],
+   ["tail2", "tail1", [110, 905], [0, 1050]], ["tail3", "tail2", [0, 1050], [200, 1060]],
+   ["leg_b", "body", [390, 1040], [245, 985]], ["leg_b2", "leg_b", [245, 985], [155, 1135]],
+   ["foot_b", "leg_b2", [155, 1135], [40, 1220]], ["leg_f", "body", [520, 1000], [535, 1180]],
+   ["l_arm", "chest", [497, 644], [430, 450]], ["l_fore", "l_arm", [430, 450], [372, 250]],
+   ["l_up", "l_fore", [372, 250], [-30, -70]], ["l_up2", "l_up", [-30, -70], [-430, -380]],
+   ["l_mid", "l_fore", [372, 250], [-390, 320]], ["l_low", "l_fore", [372, 250], [72, 694]],
+   ["r_arm", "chest", [840, 590], [950, 380]], ["r_fore", "r_arm", [950, 380], [1060, 185]],
+   ["r_up", "r_fore", [1060, 185], [1330, 110]], ["r_up2", "r_up", [1330, 110], [1600, 65]],
+   ["r_mid", "r_fore", [1060, 185], [1222, 494]], ["r_low", "r_fore", [1041, 261], [1028, 600]]
+  ],
+  "planes": [
+   {
+    "id": "wing_far",
+    "z": -0.34,
+    "root": [840, 590],
+    "rootZ": 0.03,
+    "reach": 520,
+    "relief": 0.1,
+    "bones": ["r_arm", "r_fore", "r_up", "r_up2", "r_mid", "r_low"],
+    "rough": 0.55
+   },
+   {
+    "id": "wing_near",
+    "z": -0.16,
+    "root": [497, 644],
+    "rootZ": 0.04,
+    "reach": 560,
+    "relief": 0.1,
+    "bones": ["l_arm", "l_fore", "l_up", "l_up2", "l_mid", "l_low"],
+    "rough": 0.55
+   },
+   {
+    "id": "tail_b",
+    "parent": "tail_a",
+    "pivot": [110, 905],
+    "eps": -0.01,
+    "lift": -0.05,
+    "reach": 260,
+    "bones": ["tail2"],
+    "rough": 0.4
+   },
+   {
+    "id": "tail_a",
+    "parent": "torso",
+    "pivot": [440, 880],
+    "eps": -0.01,
+    "lift": -0.05,
+    "reach": 320,
+    "bones": ["tail1"],
+    "rough": 0.4
+   },
+   {
+    "id": "tail",
+    "z": -0.03,
+    "relief": 0.14,
+    "join": {"at": [470, 880], "reach": 300, "off": -0.012},
+    "bones": ["body"],
+    "rough": 0.4
+   },
+   {
+    "id": "foot",
+    "parent": "shin",
+    "pivot": [155, 1135],
+    "eps": -0.01,
+    "lift": 0.01,
+    "reach": 120,
+    "bones": ["foot_b"],
+    "rough": 0.4
+   },
+   {
+    "id": "shin",
+    "parent": "thigh",
+    "pivot": [245, 985],
+    "eps": -0.01,
+    "lift": 0.02,
+    "reach": 150,
+    "bones": ["leg_b2"],
+    "rough": 0.4
+   },
+   {
+    "id": "thigh",
+    "parent": "torso",
+    "pivot": [390, 1040],
+    "eps": -0.01,
+    "lift": 0.02,
+    "reach": 150,
+    "bones": ["leg_b"],
+    "rough": 0.4
+   },
+   {
+    "id": "leg",
+    "z": 0.02,
+    "relief": 0.1,
+    "join": {"at": [520, 985], "reach": 170, "off": -0.008},
+    "bones": ["body"],
+    "rough": 0.4
+   },
+   {
+    "id": "arm_fore",
+    "parent": "arm_up",
+    "pivot": [905, 825],
+    "eps": -0.01,
+    "lift": 0.12,
+    "reach": 220,
+    "bones": ["arm2"],
+    "rough": 0.38
+   },
+   {
+    "id": "arm_up",
+    "parent": "torso",
+    "pivot": [850, 700],
+    "eps": -0.01,
+    "lift": 0.06,
+    "reach": 170,
+    "bones": ["arm1"],
+    "rough": 0.38
+   },
+   {"id": "torso", "z": 0.07, "relief": 0.16, "bones": ["body"], "rough": 0.38},
+   {
+    "id": "neck",
+    "z": 0.17,
+    "relief": 0.14,
+    "join": {"at": [690, 575], "reach": 260, "off": 0.012},
+    "bones": ["chest", "neck1", "neck2", "head"],
+    "rough": 0.35
+   },
+   {
+    "id": "jaw",
+    "parent": "neck",
+    "pivot": [760, 350],
+    "eps": 0.01,
+    "lift": 0,
+    "reach": 100,
+    "bones": ["jaw"],
+    "rough": 0.35
+   },
+   {
+    "id": "arm",
+    "z": 0.26,
+    "relief": 0.12,
+    "join": {"at": [800, 660], "reach": 220, "off": 0.012},
+    "bones": ["body"],
+    "rough": 0.38
+   }
+  ],
+  "spring": {
+   "neck1": [2.2, 0.7],
+   "neck2": [2.6, 0.6],
+   "head": [3.2, 0.55],
+   "jaw": [6, 0.6],
+   "l_arm": [3.2, 0.55],
+   "l_fore": [3.4, 0.5, 0.04],
+   "l_up": [3.2, 0.45, 0.05],
+   "l_up2": [3, 0.42, 0.06],
+   "l_mid": [3, 0.45, 0.05],
+   "l_low": [3, 0.45, 0.06],
+   "r_arm": [3.2, 0.55],
+   "r_fore": [3.4, 0.5, 0.04],
+   "r_up": [3.2, 0.45, 0.05],
+   "r_up2": [3, 0.42, 0.06],
+   "r_mid": [3, 0.45, 0.05],
+   "r_low": [3, 0.45, 0.06],
+   "tail1": [2.2, 0.5],
+   "tail2": [2, 0.4, 0.15],
+   "leg_b": [3, 0.6],
+   "leg_b2": [3.2, 0.55, 0.08],
+   "foot_b": [3.6, 0.5, 0.1],
+   "arm1": [3, 0.6],
+   "arm2": [3.4, 0.5, 0.1]
+  },
+  "limb": {
+   "tail1": [-0.17, 0.17],
+   "tail2": [-0.26, 0.26],
+   "leg_b": [-0.12, 0.12],
+   "leg_b2": [-0.17, 0.17],
+   "foot_b": [-0.26, 0.26],
+   "arm1": [-0.14, 0.07],
+   "arm2": [-0.12, 0.26],
+   "jaw": [-0.15, 0.02]
+  },
+  "rigid": ["body", "chest", "tail3", "leg_f"],
+  "lim_deg": {"yaw": 15, "pitch": 16, "bank": 18},
+  "home": [0, 0.16, 0.95],
+  "flight_weights": {"hover": 2, "circle": 3, "dive": 2, "swoop": 2.5, "drift": 1.5, "approach": 1.5},
+  "limb_pool": ["swish", "swish", "kick", "grab"],
+  "eye": {"plane": "neck", "color": [1.6, 0.45, 1.8]},
+  "cross_shadow": ["wing_far", "wing_near"],
+  "review": {
+   "closeups": [
+    ["neck", "neck1", 690, 575], ["shoulder", "body", 800, 690], ["hip_tail", "body", 430, 900],
+    ["hind_leg", "body", 520, 1060], ["wingtip_far", "r_up2", 1560, 80], ["wingtip_near", "l_up2", -380, -340]
+   ],
+   "joints": [
+    ["jaw", "jaw", 760, 350], ["neck", "neck1", 690, 575], ["shoulder", "arm1", 850, 700],
+    ["elbow", "arm2", 905, 825], ["hip_tail", "tail1", 440, 880], ["tail_mid", "tail2", 110, 905],
+    ["hock", "leg_b2", 245, 985], ["ankle", "foot_b", 155, 1135]
+   ],
+   "sweep": [
+    ["tail1", 440, 880], ["tail2", 110, 905], ["leg_b", 390, 1040], ["leg_b2", 245, 985], ["foot_b", 155, 1135],
+    ["arm1", 850, 700], ["arm2", 905, 825], ["jaw", 760, 350]
+   ]
+  }
+ }
+}
