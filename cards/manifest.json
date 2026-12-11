@@ -49,6 +49,20 @@
       "source": "ExodiatheForbiddenOne-LDK2-EN-C-UE.png",
       "rarity": "C",
       "attribute": "DARK"
+    },
+    {
+      "slug": "the-winged-dragon-of-ra",
+      "name_ja": "ラーの翼神竜",
+      "name_zh": "翼神龙",
+      "source": "TheWingedDragonofRa-YGLD-EN-UR-LE.png",
+      "rarity": "UR",
+      "attribute": "DIVINE",
+      "art_rect": [
+        138,
+        306,
+        707,
+        708
+      ]
     }
   ]
 }
