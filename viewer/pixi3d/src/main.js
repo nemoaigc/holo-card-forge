@@ -2,6 +2,8 @@
 // The card comes from #slug or ?card=slug (default Blue-Eyes); its rig, plane stack and behaviour kit from
 // cards/pixi3d/<slug>.json (viewer section).
 // ?finish=common|secret  ?seed=n  ?renderer=webgl|webgpu  ?spine=1 (local Spine data only)  ?capture=1  ?pose=rx,ry  ?relit=0
+// ?mode=climb (a giant with viewer.climb): click plays the skeletal climb out of the window, click again replays;
+// drag turns the card
 import { Container3D, DirectionalLight, Geometry3D, Material3D, Mesh3D, PlaneGeometry, View3D } from '@pixi/3d';
 import { BloomEffect } from '@pixi/3d/extras';
 import { Application, Assets, Texture } from 'pixi.js';
@@ -17,6 +19,7 @@ addEventListener('hashchange', () => location.reload());
 const JOB = `../../cards/jobs/${SLUG}/`;
 const DIR = `${JOB}layers/pixi3d/`;
 const CAPTURE = Q.has('capture');
+const MODE = Q.get('mode') || '';
 const D = .6;                                  // window recess depth (world units; card width = 2)
 const DEG = Math.PI / 180;
 // share of the painted colour the dragon shows unlit; the rest comes from the lights (keeps the printed tone)
@@ -151,7 +154,12 @@ async function main() {
   const skel = new Skeleton(space, ctx, has);
   const seed = Number(Q.get('seed')) || (Math.random() * 1e9) | 0;
   let motion;
-  if (V.motion === 'giant') {
+  const CLIMB = MODE === 'climb' && V.motion === 'giant' && !!V.climb;
+  if (CLIMB) {
+    const [{ configure }, { Climb, configure: configureClimb }] = await Promise.all([import('./giant.js'), import('./climb.js')]);
+    configure(V); configureClimb(V);
+    motion = new Climb(skel, seed, space, CAM_Z);
+  } else if (V.motion === 'giant') {
     const { Giant, configure } = await import('./giant.js');
     configure(V);
     motion = new Giant(skel, seed);
@@ -192,18 +200,63 @@ async function main() {
     card.addChild(mesh);
     planes.push({ p, pl, geometry, mat, mesh, caster });
   }
+  // the printed ring (viewer.print_ring): between the old art rect and the window the card shows the print, not the
+  // outpainted body. layers/window/monster.png on the torso's surface, clipped to the ring; the body is clipped to the
+  // art rect while at rest. Once he moves the ring fades and the one body takes over.
+  let print = null;
+  if (V.print_ring && meta.bg_box && meta.window && Q.get('print') !== '0') {   // ?print=0: review, the old ring
+    try {
+      const W = `${JOB}layers/window/`;
+      const [img, px, td, tn] = await Promise.all([tex(W + 'monster.png'), pixels(W + 'monster.png'), pixels(`${DIR}torso_d.png`),
+        new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = `${DIR}torso_n.png`; })]);
+      const [cw, ch] = meta.card, [ax, ay] = meta.art_rect, [ox, oy] = meta.offset || [0, 0], [l, t] = meta.bg_box;
+      const box = [l - ax + ox, t - ay + oy, l - ax + ox + px.w, t - ay + oy + px.h];
+      const tb = meta.planes.find(x => x.id === 'torso').box;
+      const dep = new Uint8Array(px.w * px.h);        // the torso's own depth under the ring, so it sits on that surface
+      for (let y = 0; y < px.h; y++) for (let x = 0; x < px.w; x++) {
+        const u = Math.min(td.w - 1, Math.max(0, box[0] + x - tb[0])), v = Math.min(td.h - 1, Math.max(0, box[1] + y - tb[1]));
+        dep[y * px.w + x] = td.d[(v * td.w + u) * 4];
+      }
+      // the torso's normal map under the ring (flat outside it), so the print is lit like the body it stands for
+      const nc = document.createElement('canvas'); nc.width = px.w; nc.height = px.h;
+      const ng = nc.getContext('2d'); ng.fillStyle = 'rgb(128,128,255)'; ng.fillRect(0, 0, px.w, px.h);
+      ng.drawImage(tn, tb[0] - box[0], tb[1] - box[1]);
+      const p = { id: 'print', over: 'torso', eps: 0, bones: [], rough: .4 };
+      const pl = buildPlane(p, box, channel(px, 3), dep, space, skel, ctx);
+      const geometry = new Geometry3D({ positions: Float32Array.from(pl.rest), normals: Float32Array.from(pl.nrm), uvs: pl.uvs, indices: pl.indices, dynamic: true, quantizeNormals: false });
+      const mat = new Material3D({ baseColorTexture: img, normalTexture: Texture.from(nc), normalScale: .8, alphaMode: 'blend', doubleSided: true, roughness: .4, metallic: .1,
+        emissive: { texture: img, color: 0xffffff, strength: DRAGON_SELF }, extraBits: [foilBit, windowClipBit] });
+      mat.data.foilMix = [.34, .33, .33, 1]; mat.data.foil = 0;
+      const mesh = new Mesh3D({ geometry, material: mat, castShadow: false, receiveShadow: true });
+      mesh.position.z = (planes.length + 1) * 5e-4;
+      card.addChild(mesh);
+      print = { p, pl, geometry, mat, mesh };
+    } catch (e) { console.warn('print ring unavailable:', e.message); }
+  }
   window.__verts = planes.reduce((n, x) => n + x.pl.count, 0);
   if (Q.has('nomonster')) for (const x of planes) x.mesh.visible = x.caster.visible = false;   // review: the empty window
   const eyeMats = planes.filter(x => x.p.id === eyePlane || x.p.over === eyePlane).map(x => x.mat);
-  const clipped = [wallMat, bgMat, ...clippedExtra, ...planes.map(x => x.mat)];
+  const clipped = [wallMat, bgMat, ...clippedExtra, ...planes.map(x => x.mat), ...(print ? [print.mat] : [])];
   const clipWin = [aL, aT, aL + aW, aT - aH];
+  const [rL, rT, rW, rH] = space.artRect, clipArt = [rL, rT, rL + rW, rT - rH];
+  const emerge = CLIMB ? (V.climb.emerge ?? .05) : 0;
+  let ringS = 1, showMonster = true, behindOnly = 0;
   const updateClip = () => {
     // card rotation R = Rz·Ry·Rx (Euler XYZ); world → local is Rᵀ. Columns of R from the node's world matrix.
     const m = card.getGlobalTransform ? card.getGlobalTransform() : card.worldTransform;
     const e = m.elements ?? m.data ?? m;
     const r0 = [e[0], e[1], e[2], 0], r1 = [e[4], e[5], e[6], 0], r2 = [e[8], e[9], e[10], 0];   // local axes in world = rows of Rᵀ
     const c = cam.position, C = [r0[0] * c.x + r0[1] * c.y + r0[2] * c.z, r1[0] * c.x + r1[1] * c.y + r1[2] * c.z, r2[0] * c.x + r2[1] * c.y + r2[2] * c.z, 0];
-    for (const mt of clipped) { mt.data.clipR0 = r0; mt.data.clipR1 = r1; mt.data.clipR2 = r2; mt.data.clipCam = C; mt.data.clipWin = clipWin; }
+    for (const mt of clipped) { mt.data.clipR0 = r0; mt.data.clipR1 = r1; mt.data.clipR2 = r2; mt.data.clipCam = C; mt.data.clipWin = clipWin; mt.data.clipArt = clipArt; }
+    // ring: at rest the body is cut at the art rect and the print fills the ring; moving, the print fades over the body
+    const rest = print && ringS > .999 ? 1 : 0;
+    for (const x of planes) x.mat.data.clipFade = [emerge, rest, behindOnly, 0];
+    if (print) {
+      print.mat.data.clipFade = [0, 2, behindOnly, 0];
+      print.mat.data.baseColor = [1, 1, 1, ringS];
+      if (print.mat.emissive) print.mat.emissive.strength = DRAGON_SELF * ringS;
+      print.mesh.visible = showMonster && ringS > .002;
+    }
   };
 
   const setFinish = on => {
@@ -227,20 +280,36 @@ async function main() {
   const rot = { x: 0, y: 0, tx: 0, ty: 0 };
   const pose = Q.get('pose')?.split(',').map(Number);
   let lastInput = -1e9;
+  // climb mode: drag turns the card (it stays where it is left for a while), a click without a drag plays / replays
+  const drag = { on: false, x: 0, y: 0, moved: 0 };
+  stage.addEventListener('pointerdown', e => {
+    if (!CLIMB) return;
+    drag.on = true; drag.x = e.clientX; drag.y = e.clientY; drag.moved = 0;
+    stage.setPointerCapture?.(e.pointerId);
+  });
+  stage.addEventListener('pointerup', () => { drag.on = false; });
   stage.addEventListener('pointermove', e => {
     const r = stage.getBoundingClientRect();
     const u = (e.clientX - r.left) / r.width * 2 - 1, v = (e.clientY - r.top) / r.height * 2 - 1;
+    if (CLIMB) {
+      if (!drag.on) return;
+      const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+      drag.x = e.clientX; drag.y = e.clientY; drag.moved += Math.abs(dx) + Math.abs(dy);
+      rot.ty = Math.max(-50, Math.min(50, rot.ty + dx * .25)); rot.tx = Math.max(-35, Math.min(35, rot.tx + dy * .2));
+      lastInput = performance.now() + 4000;
+      return;
+    }
     rot.ty = u * 24; rot.tx = v * 16; lastInput = performance.now();
     motion.pointer = [u, v];
   });
   stage.addEventListener('pointerleave', () => { motion.pointer = null; });
-  stage.addEventListener('click', () => motion.poke());
+  stage.addEventListener('click', () => { if (!(CLIMB && drag.moved > 6)) motion.poke(); });
 
   const prof = window.__prof = { ms: 0, verts: 0 };
   const frame = (dt, now) => {
     const t0 = performance.now();
     if (!pose && !CAPTURE && now - lastInput > 2500) {
-      const a = motion.camK != null ? 1 - .55 * motion.camK : 1;     // a planar giant is kept nearly face-on
+      const a = (motion.camK != null ? 1 - .55 * motion.camK : 1) * (CLIMB ? .5 : 1);     // a planar giant is kept nearly face-on
       rot.tx = Math.sin(now / 1500) * 8 * a; rot.ty = Math.sin(now / 2100) * 18 * a;
     }
     const k = 1 - Math.exp(-dt * 7);
@@ -250,11 +319,13 @@ async function main() {
     motion.spine?.update(dt);
     motion.step(dt);
     skel.update();
-    for (const x of planes) {
+    for (const x of print && print.mesh.visible ? [...planes, print] : planes) {
       skin(x.pl, x.geometry.positions, x.geometry.normals);
       x.geometry.attributes.aPosition.buffer.update();
       x.geometry.attributes.aNormal.buffer.update();
     }
+    const ringT = motion.ringK ?? (motion.mode === 'in' && !motion.plan ? 1 : 0);
+    ringS = motion.ringK != null ? ringT : ringS + (ringT - ringS) * Math.min(1, dt * 6);
     prof.ms += (performance.now() - t0 - prof.ms) * .05;
     for (const m of eyeMats) {
       const eye = m.data.eye;
@@ -269,10 +340,10 @@ async function main() {
     for (const x of planes) if (x.p.fade === 'out') {
       if (Q.get('relit') === '0') { x.mesh.visible = false; continue; }   // review: the unrelit paint
       const [a, b] = V.summon_fade || [.15, .55], u = Math.max(0, Math.min(1, (motion.P[2] - a) / (b - a)));
-      const k = u * u * (3 - 2 * u);
+      const k = motion.fadeK ?? u * u * (3 - 2 * u);
       x.mat.data.baseColor = [1, 1, 1, k];
       if (x.mat.emissive) x.mat.emissive.strength = DRAGON_SELF * k;
-      x.mesh.visible = k > .002;
+      x.mesh.visible = showMonster && k > .002;
     }
     const flash = motion.flashOut ?? motion.flash;
     if (bgMat.emissive) bgMat.emissive.strength = .5 + flash * 1.4;
@@ -349,6 +420,14 @@ async function main() {
         return [...toScreen(toWorld(q)), q[2]];
       },
       config: () => V,
+      // review: hide / show the monster (the ring check renders the same instant with the background only)
+      behind(on) { behindOnly = on ? 1 : 0; },
+      monster(on) { showMonster = on; for (const x of planes) if (x.p.fade !== 'out') x.mesh.visible = x.caster.visible = on; },
+      // screen boxes (CSS px) of the window and the old art rect on the card face
+      windowScreen() {
+        const box = ([l, t, r, b]) => [[l, t], [r, t], [r, b], [l, b]].map(([x, y]) => toScreen(toWorld([x, y, 0])));
+        return { window: box(clipWin), art: box(clipArt) };
+      },
     };
     frame(0, 0); app.render();
     window.captureReady = true;

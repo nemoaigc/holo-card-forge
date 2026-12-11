@@ -29,7 +29,14 @@ python3 pipeline/serve.py --port 8798                  # http://127.0.0.1:8798/v
 
 切卡：`#slug` 或 `?card=slug`（默认青眼）。点击：召唤 / 收回。
 
-参数：`?finish=common|secret` `?seed=n` `?renderer=webgl|webgpu` `?pose=rx,ry` `?spine=1` `?capture=1` `?relit=0`（不显示受光版，对照用）
+`?mode=climb`（巨神兵，需配置 `viewer.climb`）：骨骼爬出。点击卡片播放，再点从卡内重播；拖拽转动卡片。
+- 根节点按"绕髋前倾 + 平移"关键帧驱动；手臂（上臂-前臂）三维两节 IK，腿（大腿-小腿）矢状面两节 IK，目标钉在窗口下沿、卡面、窗外地面、膝盖上；按 `viewer.climb.limits` 限位，并与 FK 混合。手脚着地时保持姿态（`src/ik.js` `orient`）。
+- 遮挡：卡面平面之后的部分只在窗口内可见；越出窗口的部分在卡面之前。卡平面附近、投影落在窗框上的部分按 `viewer.climb.emerge` 的深度淡入，不硬切。
+- 窗环（旧 art_rect 与真实窗口之间）：静止时显示印刷原像素（`layers/window/monster.png`，配置 `print_ring`），身体按 art_rect 裁剪；动作开始 0.4 s 内淡出，之后窗内只有背景和正在出来的这一份身体。召唤模式同样适用。
+- 结束时根节点正好到 `viewer.giant.out`，交给 giant 套件的随机待机行为。
+- 评审：`node viewer/pixi3d/tools/climb.mjs frames|ring|joints|perf`，`python3 viewer/pixi3d/tools/climb_ring_check.py <ring 输出目录>`。
+
+参数：`?finish=common|secret` `?seed=n` `?renderer=webgl|webgpu` `?pose=rx,ry` `?spine=1` `?capture=1` `?relit=0`（不显示受光版，对照用） `?print=0`（窗环不显示印刷像素，对照用）
 
 `?spine=1` 只在本机存在 `viewer/spine/` 运行时与 `cards/jobs/<slug>/spine/` 导出时生效，否则回退自写骨骼。
 
