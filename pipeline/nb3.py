@@ -296,6 +296,62 @@ class Client:
                 return geometry.restore(output)
 
 
+    def compose(self, images, prompt, job, *, label, ratio="1:1", size="2K", transparent=True):
+        """Generate one image from a prompt and several reference images (sent as given, unpadded).
+
+        Cached and logged like generate(); returns the raw provider output at its own size."""
+        datas = [png_bytes(image) for image in images]
+        image_config = {"imageSize": size, "aspectRatio": ratio}
+        if transparent:
+            image_config["background"] = "TRANSPARENT"
+        config = {"responseModalities": ["TEXT", "IMAGE"], "imageConfig": image_config}
+        identity = [self.model, prompt, [hashlib.sha256(d).hexdigest() for d in datas], config]
+        digest = hashlib.sha256(json.dumps(identity, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+        cached = self.cache / (digest + ".png")
+        started = time.monotonic()
+
+        def record(attempt, result, *, hit=False, finish="", reason=""):
+            event = {"timestamp": time.time(), "layer": label, "model": self.model, "request_hash": digest,
+                     "elapsed_ms": round((time.monotonic() - started) * 1000), "attempt": attempt,
+                     "cache_hit": hit, "result": result, "finishReason": finish, "reason": reason}
+            with lock(job / ".calls.lock"), (job / "calls.jsonl").open("a", encoding="utf-8") as log:
+                log.write(json.dumps(event, ensure_ascii=False) + "\n")
+
+        with lock(cached.with_suffix(".lock")):
+            if cached.is_file():
+                try:
+                    with Image.open(cached) as stored:
+                        result = safe_image(stored)
+                except (ValueError, OSError):
+                    cached.unlink(missing_ok=True)
+                else:
+                    record(0, "ok", hit=True)
+                    return result
+            parts = [{"text": prompt}] + [{"inline_data": {"mime_type": "image/png",
+                                           "data": base64.b64encode(d).decode("ascii")}} for d in datas]
+            body = json.dumps({"contents": [{"parts": parts}], "generationConfig": config}).encode()
+            for attempt in (1, 2):
+                started = time.monotonic()
+                try:
+                    payload = self.exchange(f"{BASE}/{self.model}:generateContent", body, timeout=300)
+                    output, finish, reason = self.unpack(payload)
+                except NB3Error as exc:
+                    record(attempt, "failed", reason=str(exc), finish=exc.finish)
+                    if attempt == 2 or not isinstance(exc, TransportError) or not exc.retryable:
+                        raise
+                    time.sleep(1)
+                    continue
+                if output is None:
+                    record(attempt, "refused", finish=finish, reason=reason)
+                    raise Refused(f"{label}: {reason} (no usable image)")
+                info = PngImagePlugin.PngInfo()
+                info.add_text("finishReason", finish)
+                with atomic_path(cached) as temporary:
+                    output.save(temporary, pnginfo=info)
+                record(attempt, "ok", finish=finish)
+                return output
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices=("models", *PROMPTS))
