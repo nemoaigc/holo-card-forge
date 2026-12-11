@@ -1,0 +1,41 @@
+{
+  "$schema_note": "皮肤 token 草案 v3（2026-12-10，待用户确认）。字段与 skins.css 的 CSS 变量一一对应；查看器只读这些字段。",
+  "id": "ygo",
+  "label": "古埃及 · 黑暗游戏",
+  "color": {
+    "ink": "#13110E",
+    "ink2": "#1B1814",
+    "fg": "#EDE5D3",
+    "muted": "rgba(237,229,211,.56)",
+    "line": "rgba(237,229,211,.12)",
+    "line2": "rgba(237,229,211,.22)",
+    "material": "#B39256",
+    "materialDim": "rgba(179,146,86,.42)",
+    "accent": "#2F56A6",
+    "accentFg": "#EDE5D3",
+    "onWall": "#EDE5D3"
+  },
+  "font": {
+    "display": { "family": "Cinzel", "alt": "Marcellus SC", "weights": [400, 600], "case": "uppercase", "tracking": "0.14em" },
+    "text": { "family": "Shippori Mincho B1", "weights": [500, 700] },
+    "cjk": { "family": "Noto Serif SC", "weights": [500] },
+    "mono": { "family": "JetBrains Mono", "weights": [400] }
+  },
+  "material": {
+    "panelBg": "rgba(19,17,14,.80)",
+    "panelTexture": { "src": "stone.jpg", "blend": "overlay", "opacity": 0.55, "tile": 360 },
+    "panelBlur": 14,
+    "panelEdge": "1px 骨白细线 + 内缩 5px 金色细线（石板双刻线）",
+    "radius": { "panel": 3, "control": 2, "thumb": 2 }
+  },
+  "icon": {
+    "style": "hieroglyph-line",
+    "stroke": 1.35,
+    "set": { "brand": "有翼日轮", "binder": "王名圈", "finish": "玛阿特羽毛", "params": "节柱", "skill": "莎草卷", "star": "五臂星", "eye": "荷鲁斯之眼（线描）" },
+    "levelGlyph": "五臂星",
+    "ornament": "有翼日轮横饰"
+  },
+  "wallpaper": { "source": "layers/background.png", "darken": 0.5, "blur": 2, "saturate": 0.7, "vignette": true },
+  "motion": { "ease": "cubic-bezier(.22,.7,.18,1)", "base": 0.8, "summon": 1.2, "control": 0.2 },
+  "loader": { "mark": "有翼日轮描线", "counter": "01→06" }
+}

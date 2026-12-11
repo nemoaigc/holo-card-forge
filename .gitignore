@@ -5,8 +5,8 @@ node_modules/
 __pycache__/
 .DS_Store
 # Konami 卡面版权素材与生成物不入库
-cards/source-hd/
-cards/jobs/
+cards/source-hd
+cards/jobs
 cards/cache/
 # 设计稿素材含卡面，不入库
 design/mock/assets/
@@ -17,3 +17,10 @@ pipeline/tests/test_spine_export.py
 viewer/spine/
 viewer/spine-preview.html
 cards/spine/
+# 首屏稿 v3：素材含卡面、截图，不入库
+design/mock-v3/assets/
+design/mock-v3/shots/
+# 原创卡的卡面与场景图（公开发布前另行确认），只入库 manifest
+cards/originals/*/
+# 查看器自验截图
+viewer/shots/

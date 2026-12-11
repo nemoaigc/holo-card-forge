@@ -1,4 +1,4 @@
-"""Serve the viewer locally, exposing ONLY viewer/, cards/jobs/ and the card back image.
+"""Serve the viewer locally, exposing ONLY viewer/, cards/jobs/, cards/originals/, the manifest and the card back.
 
 Never serve the repository root: it contains .env (API key) and the copyrighted source scans.
 """
@@ -18,8 +18,15 @@ from pipeline.common import CARDS, ROOT
 
 def allowed_paths():
     back = json.loads((CARDS / "manifest.json").read_text(encoding="utf-8")).get("back")
-    files = {f"/cards/source-hd/{back}"} if back else set()
-    return ("/viewer/", "/cards/jobs/"), files
+    files = {"/cards/manifest.json"} | ({f"/cards/source-hd/{back}"} if back else set())
+    return ("/viewer/", "/cards/jobs/", "/cards/originals/"), files
+
+
+def is_allowed(path, prefixes, files):
+    path = posixpath.normpath(unquote(urlsplit(path).path))
+    if ".." in path.split("/"):
+        return False
+    return path in files or any((path + "/").startswith(p) or path.startswith(p) for p in prefixes)
 
 
 class Handler(SimpleHTTPRequestHandler):
@@ -32,8 +39,7 @@ class Handler(SimpleHTTPRequestHandler):
             self.send_header("Location", "/viewer/")
             self.end_headers()
             return None
-        ok = path in self.files or any((path + "/").startswith(p) or path.startswith(p) for p in self.prefixes)
-        if not ok or ".." in path.split("/"):
+        if not is_allowed(self.path, self.prefixes, self.files):
             self.send_error(404)
             return None
         return super().send_head()
