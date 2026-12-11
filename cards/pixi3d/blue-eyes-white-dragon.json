@@ -300,7 +300,7 @@
   "rigid": ["body", "chest", "tail3", "leg_f"],
   "lim_deg": {"yaw": 15, "pitch": 16, "bank": 18},
   "home": [0, 0.16, 0.95],
-  "weights": {"hover": 2, "circle": 3, "dive": 2, "swoop": 2.5, "drift": 1.5, "approach": 1.5},
+  "flight_weights": {"hover": 2, "circle": 3, "dive": 2, "swoop": 2.5, "drift": 1.5, "approach": 1.5},
   "limb_pool": ["swish", "swish", "kick", "grab"],
   "eye": {"plane": "neck", "color": [1.6, 0.45, 1.8]},
   "cross_shadow": ["wing_far", "wing_near"],

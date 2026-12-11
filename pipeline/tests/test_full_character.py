@@ -52,3 +52,46 @@ class MergeTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SeamTest(unittest.TestCase):
+    def test_strong_mirror_only_on_listed_edge_and_span(self):
+        H, W = 120, 120
+        win = np.zeros((H, W), np.float32)
+        win[20:80, 20:100] = 1
+        orig = np.zeros((H, W, 4), np.float32)
+        orig[20:80, 20:100] = (200, 200, 200, 255)
+        orig[77:80, 20:100, :3] = 40                          # darkened rim rows just inside the bottom edge
+        gen = np.zeros((H, W, 4), np.float32)
+        gen[:, :] = (100, 100, 100, 255)
+        out, _, _ = F.merge(gen, orig, win, {"edges": ["bottom"], "span": [10, 50], "px": 20, "w0": 1.0, "skip": 3,
+                                              "power": 1.5})
+        self.assertTrue((out[win > .5] == orig[win > .5]).all())
+        self.assertGreater(out[81, 45, 0], 180)               # mirrored from above the rim, inside the span
+        self.assertLess(out[81, 90, 0], 150)                  # outside the span only the default short mirror
+        self.assertGreater(out[90, 45, 0], out[99, 45, 0])    # fades with distance
+
+
+class ConfigTest(unittest.TestCase):
+    def test_cards_without_config_get_defaults(self):
+        scale, offset, prompt, variants = F.settings_for("no-such-card")
+        self.assertEqual((scale, offset), (F.SCALE, F.OFFSET))
+        self.assertIn("{variant}", prompt)
+
+    def test_committed_configs_parse_and_roundtrip(self):
+        import json
+        from pipeline import rig_config
+        for path in sorted(rig_config.RIGS.glob("*.json")):
+            cfg = json.loads(path.read_text(encoding="utf-8"))
+            self.assertEqual(json.loads(rig_config.dumps(cfg)), cfg, path.name)
+            v = cfg["viewer"]
+            ids = [b[0] for b in v["bones"]]
+            for b in v["bones"]:
+                self.assertTrue(b[1] is None or ids.index(b[1]) < ids.index(b[0]), (path.name, b[0]))   # parents first
+            for p in v["planes"]:
+                self.assertTrue(set(p["bones"]) <= set(ids), (path.name, p["id"]))
+            for r in v.get("weights", {}).get("regions", []):
+                self.assertIn(r["bone"], ids, path.name)
+            if "rig" in cfg:
+                rig = cfg["rig"]
+                self.assertEqual(set(rig["order"]), set(rig["layers"]), path.name)

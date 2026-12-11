@@ -1,7 +1,8 @@
 // Giant kit (viewer.motion = "giant", Obelisk): a colossus that rises out of the card, stands, and acts slowly.
 //
-// The torso is one rigid piece; head, arms (upper arm + forearm guard), fists and the back blades are rigid cutout
-// segments with overlap caps (pipeline/rig_parts.py). In the card plane they turn within the sweep limits (limb);
+// Weighted mesh (viewer.weights, rig.js makeField): the layers (back blades, arms, head behind the shoulder pads and
+// collar, torso) are completed parts (pipeline/rig_parts.py); every vertex blends up to 4 bones, so shoulders, elbows,
+// wrists, neck and the blade roots bend smoothly and the chest breathes. In the card plane joints turn within limb;
 // out of the plane (limb3: rx = swing toward the viewer, ry = turn) the arms swing forward for a punch and the head
 // tilts back to roar. Most of the weight comes from the whole body: one root (position, yaw, pitch, scale) driven
 // through slow, heavily damped springs, keyframed summon / recall and random behaviours with long wind-ups,
@@ -10,7 +11,7 @@
 //
 // Config (cards/pixi3d/<slug>.json → viewer): spring (bone → [Hz, damping]), limb (in-plane rz limits), limb3
 // (out-of-plane limits per bone and channel), rigid, giant: { out (root pose in front of the card), weights,
-// feet (art px points where dust rises), fists ({bone: [X, Y]}), arms ({l: [arm, fist, out sign], r: …}) }.
+// feet / window (art px points where dust rises), fists ({bone: [X, Y]}), arms ({l: [arm, fore, fist, out sign], r: …}) }.
 import { clampTo, lerp, noise1, rng, smooth, track } from './motion.js';
 
 const CH = ['rx', 'ry', 'rz', 'tx', 'ty', 'tz'];
@@ -38,6 +39,8 @@ const BEHAVIOURS = {
       'root.sc': [[0, 0], [w, .015 * A], [h, .022 * A], [d, 0]],
       'l_arm.rz': [[0, 0], [w, -.07 * A], [h, -.09 * A], [d, 0]],
       'r_arm.rz': [[0, 0], [w, .07 * A], [h, .09 * A], [d, 0]],
+      'l_fore.rz': [[0, 0], [w, .16 * A], [h, .22 * A], [d, 0]],
+      'r_fore.rz': [[0, 0], [w, -.16 * A], [h, -.22 * A], [d, 0]],
       'l_fist.rz': [[0, 0], [w, .09 * A], [h, .12 * A], [d, 0]],
       'r_fist.rz': [[0, 0], [w, -.09 * A], [h, -.12 * A], [d, 0]],
       'head.rx': [[0, 0], [w, .06 * A], [h, .08 * A], [d, 0]],
@@ -47,11 +50,17 @@ const BEHAVIOURS = {
   // Fist of Fate-like: wind up (arm back, shoulder turned away), then the arm swings forward at the viewer as the
   // whole body lunges; impact light at the fist; a slow pull back
   punch(r, A, side = r() < .5 ? 'l' : 'r') {
-    const [arm, fist, out] = G.arms[side], yawSide = side === 'l' ? 1 : -1;
+    const [arm, fore, fist, out] = G.arms[side], yawSide = side === 'l' ? 1 : -1;
     const w = 1.1 + r() * .4, s = w + .26, hold = s + .45 + r() * .3, d = hold + 1.6;
     return { dur: d, side, keys: {
-      [`${arm}.rz`]: [[0, 0], [w, out * .22 * A], [s, -out * .04], [hold, -out * .03], [d, 0]],
-      [`${arm}.rx`]: [[0, 0], [w, .18 * A], [s, -.95 * A], [hold, -.9 * A], [d, 0]],
+      // the fist comes straight at the viewer: the arm swings forward (rx) and in toward the centre line (rz), and the
+      // fist grows on top of the perspective so the strike reads head-on
+      [`${arm}.rz`]: [[0, 0], [w, out * .22 * A], [s, -out * .4 * A], [hold, -out * .36 * A], [d, 0]],
+      [`${arm}.rx`]: [[0, 0], [w, .18 * A], [s, -1 * A], [hold, -.92 * A], [d, 0]],
+      [`${fist}.sc`]: [[0, 0], [w, -.04], [s, .3 * A], [hold, .26 * A], [d, 0]],
+      [`${fore}.sc`]: [[0, 0], [s, .08 * A], [hold, .06 * A], [d, 0]],
+      [`${fore}.rz`]: [[0, 0], [w, -out * .34 * A], [s, out * .04], [hold, out * .03], [d, 0]],
+      [`${fore}.rx`]: [[0, 0], [w, .12], [s, -.3 * A], [hold, -.28 * A], [d, 0]],
       [`${fist}.rz`]: [[0, 0], [w, -out * .1], [s, out * .06], [d, 0]],
       'root.ry': [[0, 0], [w, -yawSide * .13 * A], [s, yawSide * .15 * A], [hold, yawSide * .12 * A], [d, 0]],
       'root.tz': [[0, 0], [w, -.07 * A], [s, .24 * A], [hold, .2 * A], [d, 0]],
@@ -228,6 +237,7 @@ export class Giant {
       this.nextAct = t + this.acts[0].a.dur + 1.6 + this.r() * 2.8;
     }
     // ---- root target: rest or out pose, or the summon / recall track
+    this.scl = {};
     const base = out ? RC.map(c => o[c] ?? (c === 'sc' ? 1 : 0)) : [0, 0, 0, 0, 0, 0, 1];
     R.tgt.set(base);
     let glow = 0, flash = 0, cam = out ? 1 : 0, tremor = 0;
@@ -237,6 +247,7 @@ export class Giant {
       for (const key in a.keys) {
         const [bone, ch] = key.split('.'), v = track(a.keys[key], u);
         if (bone === 'root') R.tgt[RC.indexOf(ch)] += v;
+        else if (ch === 'sc') this.scl[bone] = (this.scl[bone] || 0) + v;   // keyed scale: follows the track directly
         else if (S[bone]) S[bone].tgt[CH.indexOf(ch)] += v;
       }
       if (a.glow) glow = Math.max(glow, track(a.glow, u));
@@ -255,7 +266,8 @@ export class Giant {
     // ---- idle: slow breathing, a wandering gaze, limbs never quite still
     const k = this.k = lerp(this.k ?? 0, live, Math.min(1, dt * .8));
     const breath = Math.sin(t * 2 * Math.PI / 4.6);
-    R.tgt[4] += .006 * breath * k; R.tgt[6] += .004 * breath * k;
+    R.tgt[4] += .006 * breath * k;
+    this.chestSc = 1 + (.006 + .012 * k) * breath;               // the rib cage swells (weighted mesh: chest bone)
     R.tgt[1] += .03 * n[0](t * .11) * k; R.tgt[0] += .015 * n[1](t * .13 + 4) * k;
     S.head.tgt[1] += .07 * n[2](t * .17 + 8) * k; S.head.tgt[0] += .03 * n[3](t * .2 + 2) * k; S.head.tgt[2] += .015 * n[4](t * .23 + 5);
     for (const [id, sg] of [['l_arm', -1], ['r_arm', 1]]) S[id] && (S[id].tgt[2] += sg * (.015 + .012 * breath) * k + .01 * n[5](t * .19 + sg * 9) * k);
@@ -299,8 +311,10 @@ export class Giant {
   apply() {
     for (const b of this.skel.bones) {
       const x = this.s[b.id].x;
-      b.rx = x[0]; b.ry = x[1]; b.rz = x[2]; b.tx = x[3]; b.ty = x[4]; b.tz = x[5]; b.sc = 1;
+      b.rx = x[0]; b.ry = x[1]; b.rz = x[2]; b.tx = x[3]; b.ty = x[4]; b.tz = x[5]; b.sc = 1 + (this.scl?.[b.id] || 0);
     }
+    const chest = this.skel.byId.chest;
+    if (chest) chest.sc = this.chestSc ?? 1;
     const root = this.skel.byId.root, X = this.R.x;
     [root.rx, root.ry, root.rz, root.tx, root.ty, root.tz] = X; root.sc = X[6];
     for (const id of RIGID) { const b = this.skel.byId[id]; if (b) { b.rx = b.ry = b.rz = b.tx = b.ty = b.tz = 0; } }

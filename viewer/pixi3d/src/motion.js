@@ -19,7 +19,7 @@ const DEG = Math.PI / 180;
 // Per card (cards/pixi3d/<slug>.json → viewer): spring: bone → [Hz, damping ratio, drag] (drag: follow-through gain
 // on the parent's angular velocity); limb: in-plane limits (rad) of the cutout segments, past which the cap edges /
 // gaps show (rig_parts sweep); lim_deg: attitude limits (yaw stays small so the wings never turn edge-on); home:
-// hover position in front of the card (world units; card width = 2); weights: behaviour mix; limb_pool: limb overlays
+// hover position in front of the card (world units; card width = 2); flight_weights: behaviour mix; limb_pool: limb overlays
 // picked at random; rigid: bones held at rest (the torso).
 let SPRING = {}, LIMB = {}, LIM = { yaw: 0, pitch: 0, bank: 0 }, HOME = [0, 0, 0], WEIGHTS = {}, LIMB_POOL = [], RIGID = [];
 
@@ -28,7 +28,7 @@ export function configure(v) {
   LIMB = v.limb || {};
   LIM = Object.fromEntries(Object.entries(v.lim_deg || {}).map(([k, d]) => [k, d * DEG]));
   HOME = v.home || [0, 0, 0];
-  WEIGHTS = v.weights || {};
+  WEIGHTS = v.flight_weights || {};
   LIMB_POOL = v.limb_pool || [];
   RIGID = v.rigid || [];
 }

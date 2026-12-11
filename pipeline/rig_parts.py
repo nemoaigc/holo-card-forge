@@ -335,6 +335,7 @@ def generate(src, gid, own, client=None, dry=False):
     out = src["L"] / "rig"
     out.mkdir(parents=True, exist_ok=True)
     ids, m, box = group_box(src, gid, own)
+    (out / f"{gid}_box.json").write_text(json.dumps([int(v) for v in box]))   # the raw is fitted in this box later
     x0, y0, x1, y1 = box
     inp = np.zeros((y1 - y0, x1 - x0, 4), np.float32)
     sub = m[y0:y1, x0:x1]
@@ -497,8 +498,9 @@ def build(slug, dry=False, groups=None):
     report = {"slug": slug, "groups": {}}
     fits = {}
     for gid in src["spec"]["groups"]:
-        if groups and gid not in groups:
-            box = group_box(src, gid, own)[2]
+        if groups and gid not in groups or dry:
+            saved = out / f"{gid}_box.json"   # the box the raw was generated in (layer polygons may change after)
+            box = json.loads(saved.read_text()) if saved.exists() else group_box(src, gid, own)[2]
         else:
             box = generate(src, gid, own, dry=dry)
         r = fit(src, gid, own, box)

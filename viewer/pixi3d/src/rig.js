@@ -154,8 +154,11 @@ export function buildPlane(plane, box, alpha, depth, space, skel, ctx) {
     for (const [a, b] of [[i, j], [i + 1, j], [i, j + 1], [i + 1, j + 1]]) if (vid[b * (nx + 1) + a] < 0) vid[b * (nx + 1) + a] = nv++;
   const rest = new Float32Array(nv * 3), nrm = new Float32Array(nv * 3), uvs = new Float32Array(nv * 2);
   const pin = new Float32Array(nv);
-  const bones = plane.bones.map(id => skel.byId[id]);
-  const K = Math.min(3, bones.length);
+  // weighted mesh (ctx.field): every vertex blends up to 4 bones from the card's shared weight field; otherwise
+  // (cutout rigs) the plane's own bones by distance
+  const field = ctx.field;
+  const bones = field ? field.bones.map(id => skel.byId[id]) : plane.bones.map(id => skel.byId[id]);
+  const K = field ? Math.min(4, bones.length) : Math.min(3, bones.length);
   const wIdx = new Uint8Array(nv * K), wVal = new Float32Array(nv * K);
   const dAt = (x, y) => depth[Math.min(h - 1, Math.max(0, Math.round(y))) * w + Math.min(w - 1, Math.max(0, Math.round(x)))] / 255;
   const zAt = (x, y) => surfaceZ(plane, x0 + x - space.ox, y0 + y - space.oy, dAt(x, y), ctx);
@@ -178,6 +181,11 @@ export function buildPlane(plane, box, alpha, depth, space, skel, ctx) {
     const dzy = -(zAt(lx, ly + g) - zAt(lx, ly - g)) / (2 * g * space.s);
     const il = 1 / Math.hypot(dzx, dzy, 1);
     nrm[v * 3] = -dzx * il; nrm[v * 3 + 1] = -dzy * il; nrm[v * 3 + 2] = il;
+    if (field) {
+      const ws = field.sample(X, Y);
+      for (let k = 0; k < K; k++) { wIdx[v * K + k] = ws[k][0]; wVal[v * K + k] = ws[k][1]; }
+      continue;
+    }
     // bone weights: inverse distance to the bone segments, top K
     const ws = bones.map((bn, k) => [k, Math.pow(1 / (segDist(X, Y, bn.headPx, bn.tailPx) + 35), 4)]);
     if (plane.join) {     // at the joint the plane rides its first bone only (the one the torso rides), easing out
@@ -228,4 +236,84 @@ export function skin(pl, pos, nor) {
     pos[v * 3] = px; pos[v * 3 + 1] = py; pos[v * 3 + 2] = pz;
     nor[v * 3] = qx * il; nor[v * 3 + 1] = qy * il; nor[v * 3 + 2] = qz * il;
   }
+}
+
+// ---- weight field for weighted meshes (Spine-style skinning) ----
+// W (cards/pixi3d/<slug>.json → viewer.weights): { cell: art px per grid cell, default: bone for unlabelled area,
+// regions: [{ bone, poly, blend }] in priority order (first wins) }. Each region's indicator is blurred by its blend
+// radius (art px) and the bones are normalised per point, so weights ease from one bone into the next across a
+// joint. The field is shared by every layer: where two layers overlap (an arm under the shoulder pad) they get the
+// same weights and move together, so a bend never opens a gap between layers.
+function inPoly(x, y, P) {
+  let c = false;
+  for (let i = 0, j = P.length - 1; i < P.length; j = i++) {
+    const [xi, yi] = P[i], [xj, yj] = P[j];
+    if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) c = !c;
+  }
+  return c;
+}
+function boxBlur(src, w, h, r) {
+  const a = Float32Array.from(src), b = new Float32Array(w * h);
+  if (r < 1) return a;
+  for (let pass = 0; pass < 3; pass++) {
+    for (let y = 0; y < h; y++) {            // horizontal a → b
+      const row = y * w;
+      let acc = 0;
+      for (let x = -r; x <= r; x++) acc += a[row + Math.min(w - 1, Math.max(0, x))];
+      for (let x = 0; x < w; x++) {
+        b[row + x] = acc / (2 * r + 1);
+        acc += a[row + Math.min(w - 1, x + r + 1)] - a[row + Math.max(0, x - r)];
+      }
+    }
+    for (let x = 0; x < w; x++) {            // vertical b → a
+      let acc = 0;
+      for (let y = -r; y <= r; y++) acc += b[Math.min(h - 1, Math.max(0, y)) * w + x];
+      for (let y = 0; y < h; y++) {
+        a[y * w + x] = acc / (2 * r + 1);
+        acc += b[Math.min(h - 1, y + r + 1) * w + x] - b[Math.max(0, y - r) * w + x];
+      }
+    }
+  }
+  return a;
+}
+export function makeField(W, meta) {
+  const cell = W.cell || 4;
+  const [cw, ch] = meta.space || meta.art, [ox, oy] = meta.offset || [0, 0];
+  const gw = Math.ceil(cw / cell), gh = Math.ceil(ch / cell);
+  const label = new Int16Array(gw * gh).fill(-1);
+  const bones = [W.default || 'body'];
+  const regions = W.regions.map(r => {
+    if (!bones.includes(r.bone)) bones.push(r.bone);
+    const xs = r.poly.map(p => p[0]), ys = r.poly.map(p => p[1]);
+    return { ...r, k: bones.indexOf(r.bone), bb: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)] };
+  });
+  for (let j = 0; j < gh; j++) for (let i = 0; i < gw; i++) {
+    const X = (i + .5) * cell - ox, Y = (j + .5) * cell - oy;
+    for (const r of regions) {
+      if (X < r.bb[0] || X > r.bb[2] || Y < r.bb[1] || Y > r.bb[3]) continue;
+      if (inPoly(X, Y, r.poly)) { label[j * gw + i] = r.k; break; }
+    }
+  }
+  const blendOf = k => k === 0 ? (W.default_blend ?? 40) : Math.max(...regions.filter(r => r.k === k).map(r => r.blend ?? 40));
+  const grids = bones.map((_, k) => {
+    const ind = new Float32Array(gw * gh);
+    for (let q = 0; q < ind.length; q++) ind[q] = (label[q] === k || (k === 0 && label[q] < 0)) ? 1 : 0;
+    return boxBlur(ind, gw, gh, Math.round(blendOf(k) / cell / 1.7));
+  });
+  const at = (g, X, Y) => {
+    const fx = Math.min(gw - 1.001, Math.max(0, (X + ox) / cell - .5)), fy = Math.min(gh - 1.001, Math.max(0, (Y + oy) / cell - .5));
+    const i = Math.floor(fx), j = Math.floor(fy), u = fx - i, v = fy - j, o = j * gw + i;
+    return (g[o] * (1 - u) + g[o + 1] * u) * (1 - v) + (g[o + gw] * (1 - u) + g[o + gw + 1] * u) * v;
+  };
+  return {
+    bones, label, gw, gh, cell,
+    sample(X, Y) {
+      const ws = grids.map((g, k) => [k, at(g, X, Y)]).sort((a, b) => b[1] - a[1]).slice(0, 4);
+      // drop slivers (< 2%) so a vertex is not tugged by a bone that barely reaches it
+      for (const w of ws) if (w[1] < .02) w[1] = 0;
+      const sum = ws.reduce((s, w) => s + w[1], 0) || 1;
+      if (ws[0][1] === 0) return [[0, 1], [0, 0], [0, 0], [0, 0]];
+      return ws.map(([k, w]) => [k, w / sum]).concat([[0, 0], [0, 0], [0, 0]]).slice(0, 4);
+    },
+  };
 }

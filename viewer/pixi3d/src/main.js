@@ -5,9 +5,10 @@
 import { Container3D, DirectionalLight, Geometry3D, Material3D, Mesh3D, PlaneGeometry, View3D } from '@pixi/3d';
 import { BloomEffect } from '@pixi/3d/extras';
 import { Application, Assets, Texture } from 'pixi.js';
+import { Particles } from './particles.js';
 import { foilBit, windowClipBit } from './holo.js';
 import { configure as configureFlyer, Motion } from './motion.js';
-import { buildPlane, CAM_Z, CARD_W, configure as configureRig, makeSpace, PLANES, Skeleton, skin } from './rig.js';
+import { buildPlane, CAM_Z, CARD_W, configure as configureRig, makeField, makeSpace, PLANES, Skeleton, skin } from './rig.js';
 
 const Q = new URLSearchParams(location.search);
 const SLUG = location.hash.slice(1) || Q.get('card') || 'blue-eyes-white-dragon';
@@ -63,6 +64,8 @@ async function main() {
   });
   const V = cfg.viewer;
   configureRig(V);
+  if (V.title) document.title = `${V.title} · PixiJS 3D`;
+  document.querySelector('.bar a')?.setAttribute('href', `../#${SLUG}`);
   const space = makeSpace(meta);
   const dpr = Number(Q.get('dpr')) || Math.min(2, devicePixelRatio || 1);
   const app = new Application();
@@ -79,10 +82,14 @@ async function main() {
     environment: { skyColor: 0xdfe6ff, groundColor: 0x2c2638, intensity: .95 },
   });
   app.stage.addChild(view);
+  const particles = new Particles(app.stage, dpr);
   const cam = view.camera;
   cam.fov = 28;
   cam.position.set(0, 0, CAM_Z);
   cam.lookAt({ x: 0, y: 0, z: 0 });
+  const camTarget = { x: 0, y: 0, z: 0 };
+  const LOW = { y: 1.1, back: -.5, look: .12, fov: 2 };
+  const smoothstep = t => { t = Math.max(0, Math.min(1, t)); return t * t * (3 - 2 * t); };
 
   const sun = new DirectionalLight({ color: 0xfff3e2, intensity: 2.7, castShadow: true, shadow: { bias: .002, normalBias: .02 } });
   sun.position.set(-2.6, 3.4, 6);
@@ -119,6 +126,7 @@ async function main() {
 
   // ---- the dragon: skinned depth planes ----
   const ctx = { mean: Object.fromEntries(meta.planes.map(x => [x.id, x.depth_mean])) };
+  if (V.weights) ctx.field = makeField(V.weights, meta);      // weighted mesh (smooth joints) instead of cutouts
   const has = id => meta.planes.some(x => x.id === id);
   const skel = new Skeleton(space, ctx, has);
   const seed = Number(Q.get('seed')) || (Math.random() * 1e9) | 0;
@@ -207,7 +215,10 @@ async function main() {
   const prof = window.__prof = { ms: 0, verts: 0 };
   const frame = (dt, now) => {
     const t0 = performance.now();
-    if (!pose && !CAPTURE && now - lastInput > 2500) { rot.tx = Math.sin(now / 1500) * 8; rot.ty = Math.sin(now / 2100) * 18; }
+    if (!pose && !CAPTURE && now - lastInput > 2500) {
+      const a = motion.camK != null ? 1 - .55 * motion.camK : 1;     // a planar giant is kept nearly face-on
+      rot.tx = Math.sin(now / 1500) * 8 * a; rot.ty = Math.sin(now / 2100) * 18 * a;
+    }
     const k = 1 - Math.exp(-dt * 7);
     rot.x += (rot.tx - rot.x) * k; rot.y += (rot.ty - rot.y) * k;
     card.rotation.set(rot.x * DEG, rot.y * DEG, 0);
@@ -227,16 +238,66 @@ async function main() {
     const crossing = motion.P[2] > .03 && motion.P[2] < .45;
     for (const x of planes) if (crossShadow.has(x.p.id)) x.caster.castShadow = !crossing;
     // summon: the art window flares once as the dragon leaves it
-    if (bgMat.emissive) bgMat.emissive.strength = .5 + motion.flash * 1.4;
-    bloom.intensity = .7 + motion.flash * .5;
-    cam.position.set(motion.shake.x * .03, motion.shake.y * .03, CAM_Z);
+    const flash = motion.flashOut ?? motion.flash;
+    if (bgMat.emissive) bgMat.emissive.strength = .5 + flash * 1.4;
+    bloom.intensity = .7 + flash * .5;
+    if (motion.camK == null) cam.position.set(motion.shake.x * .03, motion.shake.y * .03, CAM_Z);
+    else {
+      // giant: the camera sinks and looks up while he is out (low angle); impacts kick the field of view
+      const k = smoothstep(motion.camK);
+      cam.position.set(motion.shake.x * .03, motion.shake.y * .03 - LOW.y * k, CAM_Z - LOW.back * k);
+      camTarget.y = LOW.look * k; camTarget.x = 0; camTarget.z = 0;
+      cam.lookAt(camTarget);
+      cam.fov = 28 + LOW.fov * k - 2.2 * motion.fovKick;
+      card.position.y = -.025 * motion.jolt;
+    }
     updateClip();
+    if (motion.events?.length) for (const ev of motion.events.splice(0)) spawnImpact(ev);
+    particles.update(dt, toScreen);
     // the sun drifts a little so the scales keep catching light even when the card is still
     const st = motion.t;
     sun.position.set(-2.6 + Math.sin(st * .23) * 1.2, 3.4 + Math.cos(st * .17) * .6, 6);
     sun.lookAt({ x: 0, y: 0, z: 0 });
   };
   if (pose) { rot.x = rot.tx = pose[0]; rot.y = rot.ty = pose[1]; }
+
+  // ---- world ↔ screen, for particles and review close-ups ----
+  // card-local point of an art-px position carried by a bone (bone null: on the card face)
+  function cardLocal(id, X, Y) {
+    if (!id) return [space.x(X), space.y(Y), .01];
+    const b = skel.byId[id], z = b.pivot[2], k = (CAM_Z - z) / CAM_Z, M = b.world;
+    const p = [space.x(X) * k, space.y(Y) * k, z];
+    return [0, 1, 2].map(i => M.r[i * 3] * p[0] + M.r[i * 3 + 1] * p[1] + M.r[i * 3 + 2] * p[2] + M.t[i]);
+  }
+  function toWorld(q) {
+    const g = card.getGlobalTransform ? card.getGlobalTransform() : card.worldTransform;
+    const e = g.elements ?? g.data ?? g;
+    return [0, 1, 2].map(i => e[i] * q[0] + e[4 + i] * q[1] + e[8 + i] * q[2] + e[12 + i]);
+  }
+  // perspective projection of a world point with the camera's current look-at frame (CSS px)
+  function toScreen(w) {
+    const r = stage.getBoundingClientRect(), c = cam.position, t = camTarget;
+    let f = [t.x - c.x, t.y - c.y, t.z - c.z];
+    const fl = Math.hypot(...f); f = f.map(v => v / fl);
+    let rt = [f[1] * 0 - f[2] * 1, f[2] * 0 - f[0] * 0, f[0] * 1 - f[1] * 0];     // f × up(0,1,0)
+    const rl = Math.hypot(...rt); rt = rt.map(v => v / rl);
+    const up = [rt[1] * f[2] - rt[2] * f[1], rt[2] * f[0] - rt[0] * f[2], rt[0] * f[1] - rt[1] * f[0]];
+    const d = [w[0] - c.x, w[1] - c.y, w[2] - c.z];
+    const x = d[0] * rt[0] + d[1] * rt[1] + d[2] * rt[2], y = d[0] * up[0] + d[1] * up[1] + d[2] * up[2], z = d[0] * f[0] + d[1] * f[1] + d[2] * f[2];
+    const tf = Math.tan(cam.fov * DEG / 2);
+    return [r.width / 2 + x / (z * tf * r.width / r.height) * r.width / 2, r.height / 2 - y / (z * tf) * r.height / 2];
+  }
+  // impacts: dust rises where he stands, light bursts where a fist lands (kept sparse)
+  function spawnImpact(ev) {
+    const G = V.giant || {}, pts = ev.at === 'feet' ? (G.feet || []).map(p => ['root', ...p])
+      : ev.at === 'window' ? (G.window || []).map(p => [null, ...p])
+      : G.fists?.[ev.at] ? [[ev.at, ...G.fists[ev.at]]] : [];
+    for (const [id, X, Y] of pts) {
+      const w = toWorld(cardLocal(id, X, Y));
+      if (ev.dust) particles.burst('dust', w, Math.round(ev.dust / pts.length), ev.s || .5);
+      if (ev.spark) particles.burst('spark', w, Math.round(ev.spark / pts.length), ev.s || .5);
+    }
+  }
 
   if (CAPTURE) {
     window.cap = {
@@ -248,15 +309,10 @@ async function main() {
       pose(p) { motion.pose = p; },          // review: hold cutout joints at fixed angles (rad), null to release
       // screen position (CSS px) of an art-px point carried by a bone, for review close-ups
       screen(id, X, Y) {
-        const b = skel.byId[id], z = b.pivot[2], k = (CAM_Z - z) / CAM_Z, M = b.world;
-        const p = [space.x(X) * k, space.y(Y) * k, z];
-        const q = [0, 1, 2].map(i => M.r[i * 3] * p[0] + M.r[i * 3 + 1] * p[1] + M.r[i * 3 + 2] * p[2] + M.t[i]);
-        const g = card.getGlobalTransform ? card.getGlobalTransform() : card.worldTransform;
-        const e = g.elements ?? g.data ?? g;
-        const w = [0, 1, 2].map(i => e[i] * q[0] + e[4 + i] * q[1] + e[8 + i] * q[2] + e[12 + i]);
-        const r = stage.getBoundingClientRect(), f = Math.tan(cam.fov * DEG / 2), d = cam.position.z - w[2];
-        return [r.width / 2 + (w[0] - cam.position.x) / (d * f * r.width / r.height) * r.width / 2, r.height / 2 - (w[1] - cam.position.y) / (d * f) * r.height / 2, q[2]];
+        const q = cardLocal(id, X, Y);
+        return [...toScreen(toWorld(q)), q[2]];
       },
+      config: () => V,
     };
     frame(0, 0); app.render();
     window.captureReady = true;

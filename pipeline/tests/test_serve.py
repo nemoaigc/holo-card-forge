@@ -8,7 +8,8 @@ class ServeWhitelistTest(unittest.TestCase):
         prefixes, files = allowed_paths()
         ok = lambda p: is_allowed(p, prefixes, files)
         for path in ("/viewer/", "/viewer/app.js", "/cards/jobs/index.json", "/cards/manifest.json",
-                     "/cards/originals/manifest.json", "/cards/originals/vesperlynx/card.png"):
+                     "/cards/originals/manifest.json", "/cards/originals/vesperlynx/card.png",
+                     "/cards/pixi3d/obelisk-the-tormentor.json"):
             self.assertTrue(ok(path), path)
         for path in ("/.env", "/cards/source-hd/DarkMagician-E-JP-UR.png", "/pipeline/serve.py",
                      "/cards/rigs/dark-magician.json", "/viewer/../.env", "/cards/originals/../../.env",
