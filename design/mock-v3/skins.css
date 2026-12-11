@@ -1,0 +1,80 @@
+/* 皮肤 token 草案 v3（2026-12-10，待用户确认）
+   骨架（mock.css）只读这些变量；换皮 = 换 data-skin。
+   skill 生成新主题时，按 skins/*.json 的字段产出一份同结构的 token。 */
+
+@font-face{font-family:"Cinzel";src:url(fonts/cinzel-400.woff2) format("woff2");font-weight:400;font-display:swap}
+@font-face{font-family:"Cinzel";src:url(fonts/cinzel-600.woff2) format("woff2");font-weight:600;font-display:swap}
+@font-face{font-family:"Shippori Mincho B1";src:url(fonts/shippori-500.woff2) format("woff2");font-weight:500;font-display:swap}
+@font-face{font-family:"Shippori Mincho B1";src:url(fonts/shippori-700.woff2) format("woff2");font-weight:700;font-display:swap}
+@font-face{font-family:"Noto Serif SC";src:url(fonts/notoserifsc-500.woff2) format("woff2");font-weight:500;font-display:swap}
+@font-face{font-family:"JetBrains Mono";src:url(fonts/jbmono-400.woff2) format("woff2");font-weight:400;font-display:swap}
+@font-face{font-family:"Newsreader";src:url(fonts/newsreader-400.woff2) format("woff2");font-weight:400;font-display:swap}
+@font-face{font-family:"Newsreader";src:url(fonts/newsreader-500.woff2) format("woff2");font-weight:500;font-display:swap}
+@font-face{font-family:"Newsreader";src:url(fonts/newsreader-500i.woff2) format("woff2");font-weight:500;font-style:italic;font-display:swap}
+
+:root{
+  --sans-cjk:"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
+  --mono:"JetBrains Mono",ui-monospace,"SF Mono",Menlo,monospace;
+}
+
+/* ① 游戏王皮肤：黑曜石 · 石刻 · 象形线描 */
+[data-skin="ygo"]{
+  --ink:#13110E;               /* 黑曜石 */
+  --ink-2:#1B1814;
+  --fg:#EDE5D3;                /* 骨白 */
+  --mut:rgba(237,229,211,.56);
+  --line:rgba(237,229,211,.12);
+  --line-2:rgba(237,229,211,.22);
+  --material:#B39256;          /* 金：只作材质（细线、星级、描边） */
+  --material-dim:rgba(179,146,86,.42);
+  --accent:#2F56A6;            /* 青金石：当前项、主按钮 */
+  --accent-fg:#EDE5D3;
+  --accent-soft:rgba(47,86,166,.22);
+  --panel-bg:rgba(19,17,14,.80);
+  --panel-tex:url(assets/stone.jpg);
+  --panel-tex-blend:overlay;
+  --panel-blur:14px;
+  --panel-edge:inset 0 0 0 1px var(--line), inset 0 0 0 4px rgba(19,17,14,.0), inset 0 0 0 5px var(--material-dim);
+  --r-panel:3px; --r-ctl:2px; --r-thumb:2px;
+  --font-display:"Cinzel","Marcellus SC","Trajan Pro",serif;
+  --font-text:"Shippori Mincho B1","Noto Serif SC","Songti SC","Hiragino Mincho ProN",serif;
+  --font-cjk:"Noto Serif SC","Shippori Mincho B1","Songti SC",var(--sans-cjk);
+  --display-case:uppercase; --display-track:.14em;
+  --icon-stroke:1.35; --icon-cap:round;
+  --wall-darken:.5; --wall-blur:2px; --wall-sat:.7;
+  --row-bg:rgba(237,229,211,.05); --row-fill:rgba(237,229,211,.07);
+  --ease:cubic-bezier(.22,.7,.18,1); --dur:.8s; --dur-summon:1.2s; --dur-ctl:.2s;
+  --on-wall:#EDE5D3;           /* 直接压在壁纸上的字 */
+  color-scheme:dark;
+}
+
+/* ② 中性皮肤 N2：Eve 式磨砂玻璃 */
+[data-skin="neutral"]{
+  --ink:#EEF0F2;
+  --ink-2:#E3E6EA;
+  --fg:#16181C;
+  --mut:rgba(22,24,28,.54);
+  --line:rgba(22,24,28,.10);
+  --line-2:rgba(22,24,28,.18);
+  --material:rgba(255,255,255,.75);
+  --material-dim:rgba(255,255,255,.45);
+  --accent:#2F56A6;            /* 待定：同用青金石，或换冰川青 #2E6F86 */
+  --accent-fg:#FFFFFF;
+  --accent-soft:rgba(47,86,166,.12);
+  --panel-bg:rgba(240,242,245,.58);
+  --panel-tex:none;
+  --panel-tex-blend:normal;
+  --panel-blur:26px;
+  --panel-edge:inset 0 0 0 1px rgba(255,255,255,.55);
+  --r-panel:14px; --r-ctl:8px; --r-thumb:6px;
+  --font-display:"Newsreader",Georgia,serif;
+  --font-text:"Newsreader",Georgia,var(--sans-cjk);
+  --font-cjk:var(--sans-cjk);
+  --display-case:none; --display-track:.01em;
+  --icon-stroke:1.5; --icon-cap:round;
+  --wall-darken:.06; --wall-blur:0px; --wall-sat:1;
+  --row-bg:rgba(255,255,255,.32); --row-fill:rgba(255,255,255,.62);
+  --on-wall:#FFFFFF;
+  --ease:cubic-bezier(.3,.7,.2,1); --dur:.6s; --dur-summon:1s; --dur-ctl:.18s;
+  color-scheme:light;
+}

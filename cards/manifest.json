@@ -1,5 +1,9 @@
 {
   "_note": "第一批：初代经典 6 张，日版扫描优先；黑魔导女孩与艾克佐迪亚无日版高清原画扫描，用英文 LDK2（用户 2026-12-10 确认）。source 为 Yugipedia 文件名；art_rect 可手动覆盖自动检测结果（source 像素坐标 [x,y,w,h]）。",
+  "_skin_note": "skin：主题默认皮肤（viewer/skins/<id>.json）；name_en/level/atk/def/finish 只给查看器的名条和默认工艺用（2026-12-10）。",
+  "id": "duel-monsters",
+  "title": "Duel Monsters",
+  "skin": "ygo",
   "back": "Back-JP.png",
   "cards": [
     {
@@ -8,7 +12,12 @@
       "name_zh": "黑魔导",
       "source": "DarkMagician-E-JP-UR.png",
       "rarity": "UR",
-      "attribute": "DARK"
+      "attribute": "DARK",
+      "name_en": "Dark Magician",
+      "level": 7,
+      "atk": 2500,
+      "def": 2100,
+      "finish": "ultimate"
     },
     {
       "slug": "blue-eyes-white-dragon",
@@ -16,7 +25,12 @@
       "name_zh": "青眼白龙",
       "source": "BlueEyesWhiteDragon-VJMP-JP-UR.png",
       "rarity": "UR",
-      "attribute": "LIGHT"
+      "attribute": "LIGHT",
+      "name_en": "Blue-Eyes White Dragon",
+      "level": 8,
+      "atk": 3000,
+      "def": 2500,
+      "finish": "quarter"
     },
     {
       "slug": "red-eyes-black-dragon",
@@ -24,7 +38,12 @@
       "name_zh": "真红眼黑龙",
       "source": "RedEyesBlackDragon-SD22-JP-C.png",
       "rarity": "C",
-      "attribute": "DARK"
+      "attribute": "DARK",
+      "name_en": "Red-Eyes Black Dragon",
+      "level": 7,
+      "atk": 2400,
+      "def": 2000,
+      "finish": "starlight"
     },
     {
       "slug": "dark-magician-girl",
@@ -32,7 +51,12 @@
       "name_zh": "黑魔导女孩",
       "source": "DarkMagicianGirl-LDK2-EN-C-UE.png",
       "rarity": "C",
-      "attribute": "DARK"
+      "attribute": "DARK",
+      "name_en": "Dark Magician Girl",
+      "level": 6,
+      "atk": 2000,
+      "def": 1700,
+      "finish": "secret"
     },
     {
       "slug": "summoned-skull",
@@ -40,7 +64,12 @@
       "name_zh": "恶魔召唤",
       "source": "SummonedSkull-E-JP-C.png",
       "rarity": "C",
-      "attribute": "DARK"
+      "attribute": "DARK",
+      "name_en": "Summoned Skull",
+      "level": 6,
+      "atk": 2500,
+      "def": 1200,
+      "finish": "ghost"
     },
     {
       "slug": "exodia-the-forbidden-one",
@@ -48,7 +77,12 @@
       "name_zh": "被封印的艾克佐迪亚",
       "source": "ExodiatheForbiddenOne-LDK2-EN-C-UE.png",
       "rarity": "C",
-      "attribute": "DARK"
+      "attribute": "DARK",
+      "name_en": "Exodia the Forbidden One",
+      "level": 3,
+      "atk": 1000,
+      "def": 1000,
+      "finish": "gold"
     },
     {
       "slug": "the-winged-dragon-of-ra",
@@ -62,7 +96,12 @@
         306,
         707,
         708
-      ]
+      ],
+      "name_en": "The Winged Dragon of Ra",
+      "level": 10,
+      "atk": "?",
+      "def": "?",
+      "finish": "gold"
     }
   ]
 }

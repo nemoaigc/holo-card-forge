@@ -1,0 +1,40 @@
+{
+  "_note": "中性皮肤 N2（磨砂玻璃），给原创示例和没有专属皮肤的主题。重点色冰川青（2026-12-10 用户确认）。",
+  "id": "neutral",
+  "label": "玻璃",
+  "tone": "light",
+  "color": {
+    "ink": "#EEF0F2",
+    "ink2": "#E3E6EA",
+    "fg": "#16181C",
+    "muted": "rgba(22,24,28,.54)",
+    "line": "rgba(22,24,28,.10)",
+    "line2": "rgba(22,24,28,.18)",
+    "material": "rgba(255,255,255,.75)",
+    "materialDim": "rgba(255,255,255,.45)",
+    "accent": "#2E6F86",
+    "accentFg": "#FFFFFF",
+    "accentSoft": "rgba(46,111,134,.12)",
+    "onWall": "#FFFFFF",
+    "scrim": "238,240,243"
+  },
+  "font": {
+    "display": { "stack": "\"Newsreader\",Georgia,serif", "weight": 500, "italic": true, "case": "none", "tracking": ".01em" },
+    "text": { "stack": "\"Newsreader\",Georgia,\"PingFang SC\",\"Hiragino Sans GB\",\"Microsoft YaHei\",sans-serif" },
+    "cjk": { "stack": "\"PingFang SC\",\"Hiragino Sans GB\",\"Microsoft YaHei\",sans-serif" },
+    "mono": { "stack": "\"JetBrains Mono\",ui-monospace,\"SF Mono\",Menlo,monospace" }
+  },
+  "material": {
+    "panelBg": "rgba(240,242,245,.58)",
+    "panelTexture": null,
+    "panelBlur": 26,
+    "panelEdge": "inset 0 0 0 1px rgba(255,255,255,.55)",
+    "rowBg": "rgba(255,255,255,.32)",
+    "rowFill": "rgba(255,255,255,.62)",
+    "radius": { "panel": 14, "control": 8, "thumb": 6 }
+  },
+  "icon": { "set": "geometric-line", "stroke": 1.5, "levelGlyph": "diamond", "ornament": "rule" },
+  "wallpaper": { "darken": 0.06, "blur": 0, "saturate": 1, "vignette": false, "fallback": null },
+  "motion": { "ease": "cubic-bezier(.3,.7,.2,1)", "base": 0.6, "summon": 1.0, "control": 0.18 },
+  "loader": { "mark": "card-outline" }
+}
