@@ -83,6 +83,83 @@
       "atk": 1000,
       "def": 1000,
       "finish": "gold"
+    },
+    {
+      "slug": "right-arm-of-the-forbidden-one",
+      "name_ja": "封印されし者の右腕",
+      "name_zh": "被封印者的右腕",
+      "source": "RightArmoftheForbiddenOne-LDK2-EN-C-UE.png",
+      "rarity": "C",
+      "attribute": "DARK",
+      "name_en": "Right Arm of the Forbidden One",
+      "level": 1,
+      "atk": 200,
+      "def": 300,
+      "finish": "gold",
+      "art_rect": [
+        164,
+        372,
+        1057,
+        1061
+      ]
+    },
+    {
+      "slug": "left-arm-of-the-forbidden-one",
+      "name_ja": "封印されし者の左腕",
+      "name_zh": "被封印者的左腕",
+      "source": "LeftArmoftheForbiddenOne-LDK2-EN-C-UE.png",
+      "rarity": "C",
+      "attribute": "DARK",
+      "name_en": "Left Arm of the Forbidden One",
+      "level": 1,
+      "atk": 200,
+      "def": 300,
+      "finish": "gold",
+      "art_rect": [
+        162,
+        374,
+        1057,
+        1059
+      ]
+    },
+    {
+      "slug": "right-leg-of-the-forbidden-one",
+      "name_ja": "封印されし者の右足",
+      "name_zh": "被封印者的右足",
+      "source": "RightLegoftheForbiddenOne-LDK2-EN-C-UE.png",
+      "rarity": "C",
+      "attribute": "DARK",
+      "name_en": "Right Leg of the Forbidden One",
+      "level": 1,
+      "atk": 200,
+      "def": 300,
+      "finish": "gold",
+      "art_rect": [
+        165,
+        369,
+        1056,
+        1059
+      ]
+    },
+    {
+      "slug": "left-leg-of-the-forbidden-one",
+      "name_ja": "封印されし者の左足",
+      "name_zh": "被封印者的左足",
+      "source": "LeftLegoftheForbiddenOne-LDK2-EN-C-UE.png",
+      "rarity": "C",
+      "attribute": "DARK",
+      "name_en": "Left Leg of the Forbidden One",
+      "level": 1,
+      "atk": 200,
+      "def": 300,
+      "finish": "gold",
+      "art_rect": [
+        163,
+        369,
+        1056,
+        1060
+      ]
     }
-  ]
+  ],
+  "_exodia_note": "艾克佐迪亚四肢：与头部同为 LDK2-EN-C-UE（卡框、印刷、色调一致），用于封印解除场景（2026-12-10）。"
 }

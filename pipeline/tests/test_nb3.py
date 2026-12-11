@@ -96,6 +96,24 @@ class ClientTests(unittest.TestCase):
         self.assertEqual([first["cache_hit"], second["cache_hit"]], [False, True])
         self.assertEqual(second["finishReason"], "STOP")
 
+    def test_compose_sends_every_reference_and_caches(self):
+        self.http.side_effect = lambda *args, **kwargs: response(candidate(self.result))
+        refs = [Image.new("RGB", (5, 7), "red"), Image.new("RGB", (9, 4), "blue")]
+        result = self.client.compose(refs, "prompt", self.job, label="full:0", ratio="4:5")
+        self.assertEqual(result.size, self.result.size)
+        payload = json.loads(self.http.call_args.args[0].data)
+        text, *inline = payload["contents"][0]["parts"]
+        self.assertEqual(text["text"], "prompt")
+        self.assertEqual([base64.b64decode(p["inline_data"]["data"]) for p in inline], [png_bytes(r) for r in refs])
+        self.assertEqual(payload["generationConfig"]["imageConfig"],
+                         {"imageSize": "2K", "aspectRatio": "4:5", "background": "TRANSPARENT"})
+        again = self.client.compose(refs, "prompt", self.job, label="full:0", ratio="4:5")
+        self.assertEqual(again.tobytes(), result.tobytes())
+        self.assertEqual(self.http.call_count, 1)
+        self.assertEqual([e["cache_hit"] for e in self.logs()], [False, True])
+        self.client.compose(refs[::-1], "prompt", self.job, label="full:1", ratio="4:5")
+        self.assertEqual(self.http.call_count, 2)
+
     def test_changed_input_and_model_have_new_cache_keys(self):
         self.http.side_effect = lambda *args, **kwargs: response(candidate(self.result))
         self.generate()
