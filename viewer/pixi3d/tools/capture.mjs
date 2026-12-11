@@ -1,13 +1,15 @@
 // Review renders for viewer/pixi3d (needs `playwright` or `playwright-core` and a Chromium; not used by the page).
 //
-//   node viewer/pixi3d/tools/capture.mjs frames <outdir> [--secs 16] [--fps 10] [--dpr 1] [--seed n]   summon → random flight → recall; rotY −20° → +20° → −20°
+// Any mode takes --card <slug> (default Blue-Eyes); close-up spots and sweep joints come from cards/pixi3d/<slug>.json.
+//   node viewer/pixi3d/tools/capture.mjs frames <outdir> [--secs 16] [--fps 10] [--dpr 1] [--seed n] [--recall s] [--acts t:name,…] [--noauto]
+//                                                       summon → random behaviours (or the scripted --acts) → recall; rotY −20° → +20° → −20°
 //   node viewer/pixi3d/tools/capture.mjs closeups <outdir> [--times a,b,…]                       2× crops tracking neck, shoulder, hip, leg, wing tips
 //   node viewer/pixi3d/tools/capture.mjs sweep <outdir> [--angles …]                             cutout joints held at fixed angles, 2× crops
 //   node viewer/pixi3d/tools/capture.mjs side <out.png> [--summon]                             rotY −45°
 //   node viewer/pixi3d/tools/capture.mjs perf [--spine] [--summoned] [--renderer webgl]                                        fps: 2× DPR, then 4× CPU throttle
 //
 // Env: BASE (default http://127.0.0.1:8796), CHROME (Chromium executable), PLAYWRIGHT (module path).
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 
@@ -20,7 +22,10 @@ const opt = (k, d) => { const i = args.indexOf(`--${k}`); return i < 0 ? d : arg
 const mode = args[0];
 const browser = await pw.chromium.launch({ executablePath: process.env.CHROME || undefined,
   args: ['--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist', '--enable-unsafe-webgpu'] });
-const q = `seed=${opt('seed', 7)}&finish=${opt('finish', 'secret')}${flag('spine') ? '&spine=1' : ''}&renderer=${opt('renderer', 'webgpu')}`;
+const CARD = opt('card', 'blue-eyes-white-dragon');
+const CFG = JSON.parse(readFileSync(new URL(`../../../cards/pixi3d/${CARD}.json`, import.meta.url), 'utf8')).viewer;
+const REVIEW = CFG.review || {};
+const q = `seed=${opt('seed', 7)}&finish=${opt('finish', 'secret')}${flag('spine') ? '&spine=1' : ''}&renderer=${opt('renderer', 'webgpu')}${opt('card') ? '&card=' + CARD : ''}`;
 
 const loaded = new Set();
 async function open(w, h, dpr, extra = '') {
@@ -39,8 +44,10 @@ if (mode === 'frames') {
   mkdirSync(out, { recursive: true });
   const page = await open(700, 900, dpr, `&capture=1&dpr=${dpr}`);
   const n = Math.round(secs * fps), sub = Math.round(60 / fps);
-  const plan = flag('legacy') ? [[.3, 'roar'], [3.4, 'poke'], [5.6, 'tail'], [6.9, 'flap']] : [[.4, 'poke'], [secs - 2.2, 'poke']];
-  await page.evaluate(on => { cap.auto(on); }, !flag('legacy'));
+  const back = Number(opt('recall', CFG.motion === 'giant' ? 3.2 : 2.2));
+  const plan = flag('legacy') ? [[.3, 'roar'], [3.4, 'poke'], [5.6, 'tail'], [6.9, 'flap']] : [[.4, 'poke'], [secs - back, 'poke']];
+  for (const tr of (opt('acts', '') || '').split(',').filter(Boolean)) { const [at, name] = tr.split(':'); plan.push([Number(at), name]); }
+  await page.evaluate(on => { cap.auto(on); }, !flag('legacy') && !flag('noauto'));   // --noauto: only the --acts at:name list
   for (let f = 0; f < n; f++) {
     const t = f / fps;
     for (const [at, what] of plan) if (Math.abs(at - t) < .5 / fps)
@@ -54,15 +61,11 @@ if (mode === 'frames') {
   const out = args[1], secs = Number(opt('secs', 20));
   mkdirSync(out, { recursive: true });
   const page = await open(700, 900, 2, '&capture=1&dpr=2');
-  const spots = flag('joints')
-    ? [['jaw', 'jaw', 760, 350], ['neck', 'neck1', 690, 575], ['shoulder', 'arm1', 850, 700], ['elbow', 'arm2', 905, 825],
-      ['hip_tail', 'tail1', 440, 880], ['tail_mid', 'tail2', 110, 905], ['hock', 'leg_b2', 245, 985], ['ankle', 'foot_b', 155, 1135]]
-    : [['neck', 'neck1', 690, 575], ['shoulder', 'body', 800, 690], ['hip_tail', 'body', 430, 900],
-      ['hind_leg', 'body', 520, 1060], ['wingtip_far', 'r_up2', 1560, 80], ['wingtip_near', 'l_up2', -380, -340]];
+  const spots = flag('joints') ? REVIEW.joints : REVIEW.closeups;
   const times = (opt('times', '') || '0.6,0.75,0.9,1.2,2,3.5,5,6.5,8,9.5,11,12.5,14,15.5,17,18.6,19.4').split(',').map(Number);
   await page.evaluate(() => cap.auto(true));
   let t = 0, i = 0;
-  const plan = [[.4, false], [secs - 2.2, false]];
+  const plan = [[.4, false], [secs - Number(opt('recall', CFG.motion === 'giant' ? 3.2 : 2.2)), false]];
   for (const T of times) {
     while (t < T - 1e-6) {
       for (const p of plan) if (!p[1] && t >= p[0]) { p[1] = true; await page.evaluate(() => cap.poke()); }
@@ -81,14 +84,14 @@ if (mode === 'frames') {
   const out = args[1];
   mkdirSync(out, { recursive: true });
   const page = await open(700, 900, 2, '&capture=1&dpr=2');
-  const joints = [['tail1', 440, 880], ['tail2', 110, 905], ['leg_b', 390, 1040], ['leg_b2', 245, 985], ['foot_b', 155, 1135],
-    ['arm1', 850, 700], ['arm2', 905, 825], ['jaw', 760, 350]];
+  const joints = REVIEW.sweep;
   const angles = (opt('angles', '-30,-15,-8,0,8,15,30')).split(',').map(Number);
-  await page.evaluate(() => { cap.auto(false); cap.setRot(0, 0); cap.step(1 / 60, 30); });
+  // --summoned: joints checked with the monster out of the card (parts outside the art window are visible)
+  await page.evaluate(out => { cap.auto(false); cap.setRot(0, 0); if (out) cap.poke(); cap.step(1 / 60, out ? 540 : 30); }, flag('summoned'));
+  const R = Number(opt('r', 60));
   for (const [bone, X, Y] of joints) for (const a of angles) {
     await page.evaluate(([bone, a]) => { cap.pose({ [bone]: a * Math.PI / 180 }); cap.step(1 / 60, 2); }, [bone, a]);
-    const [x, y] = await page.evaluate(([b, X, Y]) => cap.screen(b, X, Y), [bone, X, Y]);
-    const R = 60;
+    const [x, y] = await page.evaluate(([b, X, Y]) => cap.screen(b.split('.')[0], X, Y), [bone, X, Y]);   // 'bone.rx': out-of-plane
     await page.screenshot({ path: path.join(out, `${bone}_${a}.png`), clip: { x: Math.max(0, x - R), y: Math.max(0, y - R), width: 2 * R, height: 2 * R } });
   }
 } else if (mode === 'side') {

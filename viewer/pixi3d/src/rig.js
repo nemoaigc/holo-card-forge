@@ -1,4 +1,4 @@
-// Multi-plane rig: one skeleton in card-local 3D space, six depth planes skinned to it on the CPU.
+// Multi-plane rig: one skeleton in card-local 3D space, depth planes skinned to it on the CPU.
 //
 // Space: world units, card centred at the origin, width 2, y up, +z toward the viewer, card face at z = 0.
 // Bones are hinges with a full 3D rotation (rx pitch toward the viewer, ry yaw, rz in-plane bend) plus a
@@ -6,70 +6,38 @@
 // Planes are relief grids (z from depth.png) that only cover opaque cells, so the shadow pass, which does not
 // read textures, still casts the silhouette instead of a rectangle.
 
-// Bone hinges in art-window pixels (the full character extends past 0..1301 × 0..1304). Names shared with the
-// optional Spine rig so it can drive them; l_fore / r_fore (elbow → wrist) and the *2 finger segments are ours only.
-export const BONES = [
-  ['root', null, [650, 860], [650, 780]],
-  ['body', 'root', [520, 939], [677, 678]],
-  ['chest', 'body', [677, 678], [703, 548]],
-  ['neck1', 'chest', [690, 561], [611, 417]],
-  ['neck2', 'neck1', [611, 417], [637, 319]],
-  ['head', 'neck2', [637, 319], [989, 170]],
-  ['jaw', 'head', [760, 350], [960, 400]],
-  ['arm1', 'chest', [850, 700], [905, 825]],
-  ['arm2', 'arm1', [905, 825], [1080, 760]],
-  ['tail1', 'body', [440, 880], [110, 905]],
-  ['tail2', 'tail1', [110, 905], [0, 1050]],
-  ['tail3', 'tail2', [0, 1050], [200, 1060]],
-  ['leg_b', 'body', [390, 1040], [245, 985]],
-  ['leg_b2', 'leg_b', [245, 985], [155, 1135]],
-  ['foot_b', 'leg_b2', [155, 1135], [40, 1220]],
-  ['leg_f', 'body', [520, 1000], [535, 1180]],
-  // near (left) wing: shoulder → elbow → wrist → fingers
-  ['l_arm', 'chest', [497, 644], [430, 450]],
-  ['l_fore', 'l_arm', [430, 450], [372, 250]],
-  ['l_up', 'l_fore', [372, 250], [-30, -70]],
-  ['l_up2', 'l_up', [-30, -70], [-430, -380]],
-  ['l_mid', 'l_fore', [372, 250], [-390, 320]],
-  ['l_low', 'l_fore', [372, 250], [72, 694]],
-  // far (right) wing
-  ['r_arm', 'chest', [840, 590], [950, 380]],
-  ['r_fore', 'r_arm', [950, 380], [1060, 185]],
-  ['r_up', 'r_fore', [1060, 185], [1330, 110]],
-  ['r_up2', 'r_up', [1330, 110], [1600, 65]],
-  ['r_mid', 'r_fore', [1060, 185], [1222, 494]],
-  ['r_low', 'r_fore', [1041, 261], [1028, 600]],
-];
-
-// Plane stack, back to front. Planes whose layers exist in layers.json are used (old caches: tail/leg/arm/torso/
-// neck; rig caches from pipeline/rig_parts.py: rigid segments with overlap caps).
-// join: near `at` the plane's surface follows the torso's (same depth + relief, `off` in front/behind), easing to its
-// own depth over `reach` art px, so planes don't slide apart (parallax) at a joint when the dragon turns.
+// Bones and the plane stack come from the card's config (cards/pixi3d/<slug>.json → viewer.bones / viewer.planes):
+//
+// bones: [id, parent, head px, tail px] hinges in art-window pixels (the full character extends past the window).
+// Parents come first.
+//
+// planes, back to front. Planes whose layers exist in layers.json are used (rigid layers or rig segments from
+// pipeline/rig_parts.py: rigid segments with overlap caps).
+// join: near `at` the plane's surface follows the base plane's (`to`, default torso: same depth + relief, `off` in
+// front/behind), easing to its own depth over `reach` art px, so planes don't slide apart (parallax) at a joint when
+// the body turns.
 // parent (rigid segments): the surface is the parent's surface + eps (behind it at the joint, so the parent hides the
 // cap) + lift easing in with distance from the segment's pivot. Every segment rides one bone, unweighted: a cutout
 // rig, no mesh deformation.
-export const PLANES = [
-  // wings slope back from the shoulder (root) to z at the tips, so they stay attached seen from the side
-  { id: 'wing_far', z: -.34, root: [840, 590], rootZ: .03, reach: 520, relief: .10, bones: ['r_arm', 'r_fore', 'r_up', 'r_up2', 'r_mid', 'r_low'], rough: .55 },
-  { id: 'wing_near', z: -.16, root: [497, 644], rootZ: .04, reach: 560, relief: .10, bones: ['l_arm', 'l_fore', 'l_up', 'l_up2', 'l_mid', 'l_low'], rough: .55 },
-  { id: 'tail_b', parent: 'tail_a', pivot: [110, 905], eps: -.01, lift: -.05, reach: 260, bones: ['tail2'], rough: .4 },
-  { id: 'tail_a', parent: 'torso', pivot: [440, 880], eps: -.01, lift: -.05, reach: 320, bones: ['tail1'], rough: .4 },
-  { id: 'tail', z: -.03, relief: .14, join: { at: [470, 880], reach: 300, off: -.012 }, bones: ['body'], rough: .4 },
-  { id: 'foot', parent: 'shin', pivot: [155, 1135], eps: -.01, lift: .01, reach: 120, bones: ['foot_b'], rough: .4 },
-  { id: 'shin', parent: 'thigh', pivot: [245, 985], eps: -.01, lift: .02, reach: 150, bones: ['leg_b2'], rough: .4 },
-  { id: 'thigh', parent: 'torso', pivot: [390, 1040], eps: -.01, lift: .02, reach: 150, bones: ['leg_b'], rough: .4 },
-  { id: 'leg', z: .02, relief: .1, join: { at: [520, 985], reach: 170, off: -.008 }, bones: ['body'], rough: .4 },
-  { id: 'arm_fore', parent: 'arm_up', pivot: [905, 825], eps: -.01, lift: .12, reach: 220, bones: ['arm2'], rough: .38 },
-  { id: 'arm_up', parent: 'torso', pivot: [850, 700], eps: -.01, lift: .06, reach: 170, bones: ['arm1'], rough: .38 },
-  { id: 'torso', z: .07, relief: .16, bones: ['body'], rough: .38 },
-  { id: 'neck', z: .17, relief: .14, join: { at: [690, 575], reach: 260, off: .012 }, bones: ['chest', 'neck1', 'neck2', 'head'], rough: .35 },
-  { id: 'jaw', parent: 'neck', pivot: [760, 350], eps: .01, lift: 0, reach: 100, bones: ['jaw'], rough: .35 },
-  { id: 'arm', z: .26, relief: .12, join: { at: [800, 660], reach: 220, off: .012 }, bones: ['body'], rough: .38 },
-];
-const PLANE = Object.fromEntries(PLANES.map(p => [p.id, p]));
+// root / rootZ / reach: the plane slopes from rootZ at `root` to z (wings stay attached seen from the side).
+// over / eps / fade: an overlay on another plane's surface; main.js sets its opacity (fade: 'out' = the body leaving the card).
+export let BONES = [];
+export let PLANES = [];
+let PLANE = {};
+
+export function configure(viewer) {
+  BONES = viewer.bones;
+  // summon_overlays: every plane gets "<id>_u", the summoned look on the same surface, drawn right after it
+  PLANES = viewer.summon_overlays
+    ? viewer.planes.flatMap(p => [p, { id: `${p.id}_u`, over: p.id, eps: .002, fade: 'out', bones: p.bones, rough: p.rough }])
+    : viewer.planes;
+  PLANE = Object.fromEntries(PLANES.map(p => [p.id, p]));
+}
 
 // Surface depth of a plane at art px (X, Y) for depth sample d (0..1). ctx.mean: plane id → depth_mean.
 export function surfaceZ(plane, X, Y, d, ctx) {
+  // over: an overlay drawn on another plane's exact surface (eps in front), e.g. the relit torso
+  if (plane.over) return surfaceZ(PLANE[plane.over], X, Y, d, ctx) + plane.eps;
   if (plane.parent) {
     const t = Math.min(1, Math.hypot(X - plane.pivot[0], Y - plane.pivot[1]) / plane.reach), u = t * t * (3 - 2 * t);
     return surfaceZ(PLANE[plane.parent], X, Y, d, ctx) + plane.eps + plane.lift * u;
@@ -77,7 +45,7 @@ export function surfaceZ(plane, X, Y, d, ctx) {
   const own = planeZ(plane, X, Y) + plane.relief * (d - (ctx.mean[plane.id] ?? .5));
   if (!plane.join) return own;
   const j = plane.join, t = Math.min(1, Math.hypot(X - j.at[0], Y - j.at[1]) / j.reach), u = t * t * (3 - 2 * t);
-  const T = PLANE.torso, tz = T.z + j.off + T.relief * (d - (ctx.mean.torso ?? .5));
+  const to = j.to || 'torso', T = PLANE[to], tz = T.z + j.off + T.relief * (d - (ctx.mean[to] ?? .5));
   return tz + (own - tz) * u;
 }
 
@@ -192,8 +160,11 @@ export function buildPlane(plane, box, alpha, depth, space, skel, ctx) {
     for (const [a, b] of [[i, j], [i + 1, j], [i, j + 1], [i + 1, j + 1]]) if (vid[b * (nx + 1) + a] < 0) vid[b * (nx + 1) + a] = nv++;
   const rest = new Float32Array(nv * 3), nrm = new Float32Array(nv * 3), uvs = new Float32Array(nv * 2);
   const pin = new Float32Array(nv);
-  const bones = plane.bones.map(id => skel.byId[id]);
-  const K = Math.min(3, bones.length);
+  // weighted mesh (ctx.field): every vertex blends up to 4 bones from the card's shared weight field; otherwise
+  // (cutout rigs) the plane's own bones by distance
+  const field = ctx.field;
+  const bones = field ? field.bones.map(id => skel.byId[id]) : plane.bones.map(id => skel.byId[id]);
+  const K = field ? Math.min(4, bones.length) : Math.min(3, bones.length);
   const wIdx = new Uint8Array(nv * K), wVal = new Float32Array(nv * K);
   const dAt = (x, y) => depth[Math.min(h - 1, Math.max(0, Math.round(y))) * w + Math.min(w - 1, Math.max(0, Math.round(x)))] / 255;
   const zAt = (x, y) => surfaceZ(plane, x0 + x - space.ox, y0 + y - space.oy, dAt(x, y), ctx);
@@ -216,6 +187,11 @@ export function buildPlane(plane, box, alpha, depth, space, skel, ctx) {
     const dzy = -(zAt(lx, ly + g) - zAt(lx, ly - g)) / (2 * g * space.s);
     const il = 1 / Math.hypot(dzx, dzy, 1);
     nrm[v * 3] = -dzx * il; nrm[v * 3 + 1] = -dzy * il; nrm[v * 3 + 2] = il;
+    if (field) {
+      const ws = field.sample(X, Y);
+      for (let k = 0; k < K; k++) { wIdx[v * K + k] = ws[k][0]; wVal[v * K + k] = ws[k][1]; }
+      continue;
+    }
     // bone weights: inverse distance to the bone segments, top K
     const ws = bones.map((bn, k) => [k, Math.pow(1 / (segDist(X, Y, bn.headPx, bn.tailPx) + 35), 4)]);
     if (plane.join) {     // at the joint the plane rides its first bone only (the one the torso rides), easing out
@@ -266,4 +242,84 @@ export function skin(pl, pos, nor) {
     pos[v * 3] = px; pos[v * 3 + 1] = py; pos[v * 3 + 2] = pz;
     nor[v * 3] = qx * il; nor[v * 3 + 1] = qy * il; nor[v * 3 + 2] = qz * il;
   }
+}
+
+// ---- weight field for weighted meshes (Spine-style skinning) ----
+// W (cards/pixi3d/<slug>.json → viewer.weights): { cell: art px per grid cell, default: bone for unlabelled area,
+// regions: [{ bone, poly, blend }] in priority order (first wins) }. Each region's indicator is blurred by its blend
+// radius (art px) and the bones are normalised per point, so weights ease from one bone into the next across a
+// joint. The field is shared by every layer: where two layers overlap (an arm under the shoulder pad) they get the
+// same weights and move together, so a bend never opens a gap between layers.
+function inPoly(x, y, P) {
+  let c = false;
+  for (let i = 0, j = P.length - 1; i < P.length; j = i++) {
+    const [xi, yi] = P[i], [xj, yj] = P[j];
+    if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) c = !c;
+  }
+  return c;
+}
+function boxBlur(src, w, h, r) {
+  const a = Float32Array.from(src), b = new Float32Array(w * h);
+  if (r < 1) return a;
+  for (let pass = 0; pass < 3; pass++) {
+    for (let y = 0; y < h; y++) {            // horizontal a → b
+      const row = y * w;
+      let acc = 0;
+      for (let x = -r; x <= r; x++) acc += a[row + Math.min(w - 1, Math.max(0, x))];
+      for (let x = 0; x < w; x++) {
+        b[row + x] = acc / (2 * r + 1);
+        acc += a[row + Math.min(w - 1, x + r + 1)] - a[row + Math.max(0, x - r)];
+      }
+    }
+    for (let x = 0; x < w; x++) {            // vertical b → a
+      let acc = 0;
+      for (let y = -r; y <= r; y++) acc += b[Math.min(h - 1, Math.max(0, y)) * w + x];
+      for (let y = 0; y < h; y++) {
+        a[y * w + x] = acc / (2 * r + 1);
+        acc += b[Math.min(h - 1, y + r + 1) * w + x] - b[Math.max(0, y - r) * w + x];
+      }
+    }
+  }
+  return a;
+}
+export function makeField(W, meta) {
+  const cell = W.cell || 4;
+  const [cw, ch] = meta.space || meta.art, [ox, oy] = meta.offset || [0, 0];
+  const gw = Math.ceil(cw / cell), gh = Math.ceil(ch / cell);
+  const label = new Int16Array(gw * gh).fill(-1);
+  const bones = [W.default || 'body'];
+  const regions = W.regions.map(r => {
+    if (!bones.includes(r.bone)) bones.push(r.bone);
+    const xs = r.poly.map(p => p[0]), ys = r.poly.map(p => p[1]);
+    return { ...r, k: bones.indexOf(r.bone), bb: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)] };
+  });
+  for (let j = 0; j < gh; j++) for (let i = 0; i < gw; i++) {
+    const X = (i + .5) * cell - ox, Y = (j + .5) * cell - oy;
+    for (const r of regions) {
+      if (X < r.bb[0] || X > r.bb[2] || Y < r.bb[1] || Y > r.bb[3]) continue;
+      if (inPoly(X, Y, r.poly)) { label[j * gw + i] = r.k; break; }
+    }
+  }
+  const blendOf = k => k === 0 ? (W.default_blend ?? 40) : Math.max(...regions.filter(r => r.k === k).map(r => r.blend ?? 40));
+  const grids = bones.map((_, k) => {
+    const ind = new Float32Array(gw * gh);
+    for (let q = 0; q < ind.length; q++) ind[q] = (label[q] === k || (k === 0 && label[q] < 0)) ? 1 : 0;
+    return boxBlur(ind, gw, gh, Math.round(blendOf(k) / cell / 1.7));
+  });
+  const at = (g, X, Y) => {
+    const fx = Math.min(gw - 1.001, Math.max(0, (X + ox) / cell - .5)), fy = Math.min(gh - 1.001, Math.max(0, (Y + oy) / cell - .5));
+    const i = Math.floor(fx), j = Math.floor(fy), u = fx - i, v = fy - j, o = j * gw + i;
+    return (g[o] * (1 - u) + g[o + 1] * u) * (1 - v) + (g[o + gw] * (1 - u) + g[o + gw + 1] * u) * v;
+  };
+  return {
+    bones, label, gw, gh, cell,
+    sample(X, Y) {
+      const ws = grids.map((g, k) => [k, at(g, X, Y)]).sort((a, b) => b[1] - a[1]).slice(0, 4);
+      // drop slivers (< 2%) so a vertex is not tugged by a bone that barely reaches it
+      for (const w of ws) if (w[1] < .02) w[1] = 0;
+      const sum = ws.reduce((s, w) => s + w[1], 0) || 1;
+      if (ws[0][1] === 0) return [[0, 1], [0, 0], [0, 0], [0, 0]];
+      return ws.map(([k, w]) => [k, w / sum]).concat([[0, 0], [0, 0], [0, 0]]).slice(0, 4);
+    },
+  };
 }

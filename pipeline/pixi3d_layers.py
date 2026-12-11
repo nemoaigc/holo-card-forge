@@ -11,7 +11,7 @@ Output: layers/pixi3d/ (generated, never committed):
   face.png          card face: ui.png with the art window cut out (alpha 0)
   bg_n.png          normal map of the background
 
-Region polygons are per card (PLANES below). Front planes (head, arm) overlap the torso by a feather band;
+Region polygons are per card (cards/pixi3d/<slug>.json). Front planes (head, arm) overlap the torso by a feather band;
 the tail plane extends under the hips. So when a plane moves, the joint is still covered by real pixels.
 """
 import argparse
@@ -25,26 +25,14 @@ from PIL import Image, ImageDraw, ImageFilter
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from pipeline.common import CARDS
+from pipeline import rig_config
 
 JOBS = CARDS / "jobs"
 
-# Polygons in art-window pixels. "grow" is the extra band (px) the plane keeps under the plane in front of it.
-PLANES = {
-    "blue-eyes-white-dragon": [
-        {"id": "wing_far", "src": "parts/wing_r.png", "extend": "right"},
-        {"id": "wing_near", "src": "parts/wing_l.png", "extend": "left"},
-        {"id": "tail", "src": "parts/body.png",
-         "poly": [(-600, 740), (350, 735), (440, 805), (445, 955), (335, 995), (330, 1800), (-600, 1800)],
-         "under": [(-600, 700), (420, 700), (530, 800), (530, 980), (380, 1020), (350, 1800), (-600, 1800)]},
-        {"id": "leg", "src": "parts/body.png",
-         "poly": [(425, 975), (520, 945), (600, 985), (610, 1800), (415, 1800)]},
-        {"id": "torso", "src": "parts/body.png", "rest": True},
-        {"id": "neck", "src": "parts/body.png",
-         "poly": [(500, 120), (1030, 120), (1030, 445), (775, 435), (752, 560), (555, 575), (538, 425), (495, 385)]},
-        {"id": "arm", "src": "parts/body.png",
-         "poly": [(772, 690), (1170, 670), (1170, 905), (800, 905), (782, 800)]},
-    ],
-}
+# Per card: cards/pixi3d/<slug>.json → "planes" (planes that are not rig segments, e.g. wings from parts/) and
+# "eye". Polygons in art-window pixels; "under" is the band a plane keeps under the plane in front of it.
+# PLANES here overrides the file (tests).
+PLANES = {}
 FEATHER = 10      # px, soft edge of a region cut
 UNDER = 60        # px a plane behind the torso keeps under it
 OVERLAP = 100     # px the torso keeps under a front plane (min-filter size: ~half of it is the radius); wide enough that
@@ -122,6 +110,34 @@ def bbox(alpha, pad=8):
     return [max(0, xs.min() - pad), max(0, ys.min() - pad), min(w, xs.max() + 1 + pad), min(h, ys.max() + 1 + pad)]
 
 
+def summon_overlays(L, order, rig_dir):
+    """<layer>_u for every rig layer: the summoned look (pipeline/summon_look.py) cut with the layer's own alpha.
+    Where the layer shows at rest, the pixels of full_summon.png; where it is hidden under a layer in front (caps,
+    painted continuations), the layer's own pixels through the same unify post-process. The viewer draws each
+    overlay on its layer's surface and fades it in as the body leaves the card."""
+    path = L / "summon" / "full_summon.png"
+    if not path.exists():
+        return {}
+    from pipeline.summon_look import unify_layer
+    summon = np.asarray(Image.open(path).convert("RGBA"), np.float32)
+    imgs = {lid: np.asarray(Image.open(rig_dir / f"{lid}.png").convert("RGBA"), np.float32) for lid in order}
+    front = np.zeros(summon.shape[:2], np.float32)
+    shown = {}
+    for lid in reversed(order):
+        a = imgs[lid][..., 3] / 255
+        shown[lid] = a * (1 - front) > .5
+        front = front + a * (1 - front)
+    out = {}
+    for lid in order:
+        img = imgs[lid]
+        hidden = (img[..., 3] > 0) & ~shown[lid]
+        u = unify_layer(L, img, hidden) if hidden.any() else img.copy()
+        u[shown[lid], :3] = summon[shown[lid], :3]
+        u[..., 3] = img[..., 3]
+        out[f"{lid}_u"] = u
+    return out
+
+
 def build(slug, out_dir=None, use_full=True, use_rig=True):
     job = JOBS / slug
     L = job / "layers"
@@ -151,22 +167,29 @@ def build(slug, out_dir=None, use_full=True, use_rig=True):
     def shift(poly):
         return [(x + ox, y + oy) for x, y in poly]
 
-    planes = PLANES[slug]
+    cfg = rig_config.load(slug)
+    planes = PLANES.get(slug) or cfg.get("planes") or []
     # riggable segments (pipeline/rig_parts.py): body layers come ready-made, cut and capped; wings stay as below
     rig_dir = L / "rig"
     rig = None
     if use_rig and fmeta and (rig_dir / "rig.json").exists():
         from pipeline.rig_parts import SPECS as RIG_SPECS
-        rig = RIG_SPECS.get(slug)
+        rig = RIG_SPECS.get(slug) or cfg.get("rig")
     body_outside = None
     if rig:
         planes = [p for p in planes if p.get("extend")] + [{"id": lid, "rig": True} for lid in rig["order"]]
-        m = Image.new("L", size, 0)
-        ImageDraw.Draw(m).polygon(shift(rig["body_outside"]), fill=255)
-        body_outside = np.asarray(m) > 127
+        if cfg.get("summon_look"):
+            for oid, im in summon_overlays(L, rig["order"], rig_dir).items():
+                planes.append({"id": oid, "rig": True, "img": im})
+        if rig.get("body_outside"):
+            m = Image.new("L", size, 0)
+            ImageDraw.Draw(m).polygon(shift(rig["body_outside"]), fill=255)
+            body_outside = np.asarray(m) > 127
     masks = {p["id"]: poly_mask(size, shift(p["poly"]), FEATHER) for p in planes if "poly" in p}
-    if rig:
-        masks["neck"] = poly_mask(size, shift(rig["layers"]["neck"]["poly"]), 0)
+    eye_cfg = cfg.get("eye") or {"detect": "magenta", "plane": "neck"}
+    eye_plane = eye_cfg.get("plane", "neck")
+    if rig and eye_plane in rig["layers"] and "poly" in rig["layers"][eye_plane]:
+        masks[eye_plane] = poly_mask(size, shift(rig["layers"][eye_plane]["poly"]), 0)
     unders = {p["id"]: poly_mask(size, shift(p["under"]), FEATHER) for p in planes if "under" in p}
     # a plane behind the torso keeps a band under it (the torso cuts it exactly), so their feathered edges don't
     # both thin out at the joint and let the background through
@@ -176,7 +199,9 @@ def build(slug, out_dir=None, use_full=True, use_rig=True):
     order = [p["id"] for p in planes]
     meta = {"slug": slug, "art": list(art_size), "space": list(size), "offset": [ox, oy], "planes": []}
     for p in planes:
-        if p.get("rig"):
+        if "img" in p:
+            img = p["img"]
+        elif p.get("rig"):
             img = np.asarray(Image.open(rig_dir / f"{p['id']}.png").convert("RGBA"), np.float32)
         else:
             img = place(L / p["src"])
@@ -229,10 +254,15 @@ def build(slug, out_dir=None, use_full=True, use_rig=True):
         Image.fromarray(normal_map(plane_height(crop, dcrop), 26.0)).save(out / f"{p['id']}_n.png", optimize=True)
         Image.fromarray((blur(dcrop, 6) * 255).astype(np.uint8)).save(out / f"{p['id']}_d.png")
         meta["planes"].append({"id": p["id"], "box": [int(v) for v in box], "depth_mean": round(mean, 4)})
-    # eye: magenta glint, used as an emissive mask (bloom)
+    # eye: a glow spot used as an emissive mask (bloom): fixed in the config, or the magenta glint (Blue-Eyes)
     mon = np.asarray(Image.open(L / "monster.png").convert("RGB"), np.float32)
-    neck = masks["neck"][oy:oy + art_size[1], ox:ox + art_size[0]] if "neck" in masks else 1
-    eye = (mon[..., 0] - mon[..., 1] > 45) & (mon[..., 2] - mon[..., 1] > 45) & (neck > .5)
+    if "at" in eye_cfg:
+        ex, ey, er = eye_cfg["at"]
+        meta["eye"] = [int(ex) + ox, int(ey) + oy, int(er)]
+        eye = np.zeros(1, bool)
+    else:
+        neck = masks[eye_plane][oy:oy + art_size[1], ox:ox + art_size[0]] if eye_plane in masks else 1
+        eye = (mon[..., 0] - mon[..., 1] > 45) & (mon[..., 2] - mon[..., 1] > 45) & (neck > .5)
     if eye.any():
         ys, xs = np.nonzero(eye)
         cx, cy = np.median(xs), np.median(ys)

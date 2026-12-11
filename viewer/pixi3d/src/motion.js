@@ -1,4 +1,5 @@
-// Behaviour for the multi-plane dragon: whole-body 3D flight + wingbeats + a small head/neck.
+// Flyer kit (viewer.motion = "flyer", Blue-Eyes): whole-body 3D flight + wingbeats + a small head/neck.
+// Bone names below are the dragon rig's; a card with another body plan gets its own kit (giant.js).
 //
 // The torso is one rigid piece. Tail (2 segments), hind leg (thigh / shin / foot), front arm (upper arm / forearm)
 // and the lower jaw are rigid cutout segments with overlap caps (pipeline/rig_parts.py), so they swing in the card
@@ -15,22 +16,22 @@
 const CH = ['rx', 'ry', 'rz', 'tx', 'ty', 'tz'];
 const DEG = Math.PI / 180;
 
-// spring frequency (Hz) and damping ratio per bone; drag: follow-through gain on the parent's angular velocity
-const SPRING = {
-  neck1: [2.2, .7], neck2: [2.6, .6], head: [3.2, .55], jaw: [6, .6],
-  l_arm: [3.2, .55], l_fore: [3.4, .5, .04], l_up: [3.2, .45, .05], l_up2: [3, .42, .06], l_mid: [3, .45, .05], l_low: [3, .45, .06],
-  r_arm: [3.2, .55], r_fore: [3.4, .5, .04], r_up: [3.2, .45, .05], r_up2: [3, .42, .06], r_mid: [3, .45, .05], r_low: [3, .45, .06],
-  tail1: [2.2, .5], tail2: [2, .4, .15], leg_b: [3, .6], leg_b2: [3.2, .55, .08], foot_b: [3.6, .5, .1],
-  arm1: [3, .6], arm2: [3.4, .5, .1],
-};
-// in-plane limits (rad) of the cutout segments: past these the cap edges / gaps show (see rig_parts sweep)
-const LIMB = { tail1: [-.17, .17], tail2: [-.26, .26], leg_b: [-.12, .12], leg_b2: [-.17, .17], foot_b: [-.26, .26],
-  arm1: [-.14, .07], arm2: [-.12, .26], jaw: [-.15, .02] };
+// Per card (cards/pixi3d/<slug>.json → viewer): spring: bone → [Hz, damping ratio, drag] (drag: follow-through gain
+// on the parent's angular velocity); limb: in-plane limits (rad) of the cutout segments, past which the cap edges /
+// gaps show (rig_parts sweep); lim_deg: attitude limits (yaw stays small so the wings never turn edge-on); home:
+// hover position in front of the card (world units; card width = 2); flight_weights: behaviour mix; limb_pool: limb overlays
+// picked at random; rigid: bones held at rest (the torso).
+let SPRING = {}, LIMB = {}, LIM = { yaw: 0, pitch: 0, bank: 0 }, HOME = [0, 0, 0], WEIGHTS = {}, LIMB_POOL = [], RIGID = [];
 
-// attitude limits (rad). Yaw stays small so the wings never turn edge-on.
-const LIM = { yaw: 15 * DEG, pitch: 16 * DEG, bank: 18 * DEG };
-// hover position in front of the card (world units; card width = 2)
-const HOME = [0, .16, .95];
+export function configure(v) {
+  SPRING = v.spring || {};
+  LIMB = v.limb || {};
+  LIM = Object.fromEntries(Object.entries(v.lim_deg || {}).map(([k, d]) => [k, d * DEG]));
+  HOME = v.home || [0, 0, 0];
+  WEIGHTS = v.flight_weights || {};
+  LIMB_POOL = v.limb_pool || [];
+  RIGID = v.rigid || [];
+}
 
 export function rng(seed) {
   let a = seed >>> 0;
@@ -44,16 +45,16 @@ export function rng(seed) {
 }
 
 // smooth value noise, a few octaves
-function noise1(seed) {
+export function noise1(seed) {
   const r = rng(seed), T = new Float32Array(256).map(() => r() * 2 - 1);
   const at = x => { const i = Math.floor(x), f = x - i, u = f * f * (3 - 2 * f); return T[i & 255] * (1 - u) + T[(i + 1) & 255] * u; };
   return x => at(x) * .6 + at(x * 2.1 + 17) * .28 + at(x * 4.3 + 41) * .12;
 }
 
-const clamp = (x, a) => Math.max(-a, Math.min(a, x));
-const clampTo = (x, [lo, hi]) => Math.max(lo, Math.min(hi, x));
-const lerp = (a, b, k) => a + (b - a) * k;
-const smooth = t => { t = Math.max(0, Math.min(1, t)); return t * t * (3 - 2 * t); };
+export const clamp = (x, a) => Math.max(-a, Math.min(a, x));
+export const clampTo = (x, [lo, hi]) => Math.max(lo, Math.min(hi, x));
+export const lerp = (a, b, k) => a + (b - a) * k;
+export const smooth = t => { t = Math.max(0, Math.min(1, t)); return t * t * (3 - 2 * t); };
 
 // ---- behaviours: build(r, A, home) → { legs: [{ to: [x,y,z], dur, hz, flap, glide, face }], overlay?, glow?, shake? }
 // hz: spring rate of the flight controller on this leg; flap: wingbeat effort 0..1.5; glide: 0..1 (wings held up);
@@ -104,7 +105,6 @@ const BEHAVIOURS = {
     ] };
   },
 };
-const WEIGHTS = { hover: 2, circle: 3, dive: 2, swoop: 2.5, drift: 1.5, approach: 1.5 };
 
 // overlays: head / neck only, small, never the body
 const OVERLAYS = {
@@ -151,7 +151,7 @@ const OVERLAYS = {
   },
 };
 
-function track(keys, t) {
+export function track(keys, t) {
   if (t <= keys[0][0]) return keys[0][1];
   for (let i = 1; i < keys.length; i++) {
     const [t1, v1] = keys[i];
@@ -267,9 +267,9 @@ export class Motion {
     if (!this.plan && out && this.auto) this.pick();
     if (out && t >= this.nextLook) { if (!this.overlays.some(o => o.name === 'look')) this.trigger('look'); this.nextLook = t + 2.2 + this.r() * 3.5; }
     if (out && this.auto && t >= this.nextLimb) {
-      const pool = ['swish', 'swish', 'kick', 'grab'].filter(x => x !== this.lastLimb);
+      const pool = LIMB_POOL.filter(x => x !== this.lastLimb);
       const name = pool[Math.floor(this.r() * pool.length)];
-      if (!this.overlays.some(o => o.name === name)) { this.trigger(name); this.lastLimb = name; }
+      if (name && !this.overlays.some(o => o.name === name)) { this.trigger(name); this.lastLimb = name; }
       this.nextLimb = t + 2.2 + this.r() * 4;
     }
     if (out && this.auto && t >= this.nextRoar) { if (!this.overlays.some(o => o.name === 'roar')) this.trigger('roar'); this.nextRoar = t + 7 + this.r() * 8; }
@@ -378,7 +378,7 @@ export class Motion {
     const r = this.root;
     if (r) { const b = this.skel.byId.root; [b.rx, b.ry, b.rz, b.tx, b.ty, b.tz] = r; }
     // rigid torso; cutout segments turn in the card plane only, within their limits
-    for (const id of ['body', 'chest', 'tail3', 'leg_f']) {
+    for (const id of RIGID) {
       const b = this.skel.byId[id]; if (b) { b.rx = b.ry = b.rz = b.tx = b.ty = b.tz = 0; b.sc = 1; }
     }
     for (const id in LIMB) {
@@ -391,3 +391,4 @@ export class Motion {
 }
 
 export const ACTION_NAMES = [...Object.keys(BEHAVIOURS), ...Object.keys(OVERLAYS)];
+export const KIT = 'flyer';

@@ -1,20 +1,44 @@
-# PixiJS 3D 实验 · 青眼白龙多层
+# PixiJS 3D 实验 · 多层怪兽与召唤
 
 `@pixi/3d` 0.1.0 + `pixi.js` 8.23.0（MIT）。WebGPU 优先，WebGL2 兜底。
 
+每张卡一份配置 `cards/pixi3d/<slug>.json`（入库，不含卡面像素）：
+
+| 段 | 用途 | 读它的程序 |
+|---|---|---|
+| `full` | 扩图画布、提示词、接缝镜像参数 | `pipeline/full_character.py` |
+| `planes` | 不属于部件的平面（青眼的翅膀） | `pipeline/pixi3d_layers.py` |
+| `eye` | 眼睛发光点：`detect: magenta` 或 `at: [x, y, r]` | `pipeline/pixi3d_layers.py` |
+| `rig` | 部件层（多边形、NB3 补图提示、重叠帽） | `pipeline/rig_parts.py` |
+| `relight` | 原画里处在阴影中的身体区域，召唤态用 NB3 重画的受光版 | `pipeline/relight.py` |
+| `viewer` | 骨骼、平面栈、弹簧、关节限位、行为套件、权重场、评审点位 | `viewer/pixi3d` |
+
+`viewer.motion` 选行为套件：`flyer`（青眼：飞行、扇翅，刚性分段）或 `giant`（巨神兵：从卡中升起、握拳、挥拳、咆哮、展臂）。
+有 `viewer.weights` 时用加权网格：顶点按共享权重场混合最多 4 根骨骼，关节平滑弯曲，层与层同位同权，弯曲时不会撕开。
+
 ```sh
-python3 pipeline/full_character.py            # NB3 扩成完整角色 → layers/full/（不入库，3 次调用）
-python3 pipeline/full_character.py --remerge # 只重做合成（0 次调用）
-python3 pipeline/rig_parts.py                # 可绑骨部件：尾/后腿/前臂/下颌底图（NB3 4 次，--dry 不调用）→ layers/rig/（不入库）
-python3 pipeline/pixi3d_layers.py            # 分层 → cards/jobs/<slug>/layers/pixi3d/（不入库；有 full/ 就用完整角色）
-cd viewer/pixi3d && npm ci && npm run build  # dist/ 已提交，改 src/ 后再构建
-python3 pipeline/serve.py --port 8796        # http://127.0.0.1:8796/viewer/pixi3d/
+python3 pipeline/run_all.py <slug>                     # 基础层（取图、拆层、深度、fx、文字剥离、缩略图）
+python3 pipeline/depth.py --background <slug>          # 背景深度
+python3 pipeline/full_character.py <slug> --variants 2 # NB3 扩成完整角色 → layers/full/（--remerge 只重做合成，--choose k 人工选版本）
+python3 pipeline/rig_parts.py <slug>                   # 部件层 + NB3 补被遮挡部分（--dry 不调用，--groups a,b 只重做这些组）
+python3 pipeline/relight.py <slug>                     # 可选：阴影区受光版 → layers/relit/（--dry 不调用，--choose k）
+python3 pipeline/pixi3d_layers.py <slug>               # 平面、法线、深度 → layers/pixi3d/（有受光版时多一层 torso_lit）
+cd viewer/pixi3d && npm ci && npm run build            # dist/ 已提交，改 src/ 后再构建
+python3 pipeline/serve.py --port 8798                  # http://127.0.0.1:8798/viewer/pixi3d/#<slug>
 ```
 
-点击：召唤出窗口 / 收回。躯干刚性；尾巴（2 段）、后腿（大腿/小腿/脚）、前臂（上臂/前臂）、下颌是带重叠帽的刚性分段，只在卡面内转，角度限在扫描自检不露馅的范围。召唤后随机飞行：悬停、盘旋、俯冲、掠过、滑翔、逼近；叠加甩尾、蹬腿、抓、张嘴咆哮。
+切卡：`#slug` 或 `?card=slug`（默认青眼）。点击：召唤 / 收回。
 
-参数：`?finish=common|secret` `?seed=n` `?renderer=webgl|webgpu` `?pose=rx,ry` `?spine=1` `?capture=1`
+参数：`?finish=common|secret` `?seed=n` `?renderer=webgl|webgpu` `?pose=rx,ry` `?spine=1` `?capture=1` `?relit=0`（不显示受光版，对照用）
 
 `?spine=1` 只在本机存在 `viewer/spine/` 运行时与 `cards/jobs/<slug>/spine/` 导出时生效，否则回退自写骨骼。
 
-评审渲染：`node viewer/pixi3d/tools/capture.mjs frames|closeups|sweep|side|perf`（需 playwright）。
+评审渲染：`node viewer/pixi3d/tools/capture.mjs frames|closeups|sweep|side|perf [--card <slug>]`（需 playwright；特写点位和扫描关节读配置的 `viewer.review`）。
+
+## 加一张新卡
+
+1. `cards/manifest.json` 加条目，跑基础流水线（上面前两行），检查名条、文字框、属性标记。
+2. 写 `cards/pixi3d/<slug>.json` 的 `full`（画布倍数、窗口位置、提示词），跑 `full_character.py`，看 `layers/full/` 的变体，必要时 `--choose`。
+3. 在扩图上画部件多边形（`rig.layers`：只把真正前后遮挡的部分拆成层），写每组的补图提示，跑 `rig_parts.py`。
+4. 写 `viewer`：骨骼（父骨在前）、平面栈（从后到前）、权重区域与混合半径、弹簧、限位、行为套件；跑 `pixi3d_layers.py`。
+5. 用 `capture.mjs sweep --summoned --card <slug>` 做 ±30° 扫描，按结果定 `limb`；再录 `frames` 和 `closeups` 自检。
