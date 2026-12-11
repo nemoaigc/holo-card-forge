@@ -149,3 +149,46 @@ export function solvePlanar(skel, chain, target, lim = {}) {
   const lu = lim[chain.upper] || {}, ll = lim[chain.lower] || {};
   return { upper: [clampTo(rxU, lu.rx), 0, clampTo(rzU, lu.rz)], lower: [clampTo(rxL, ll.rx), 0, 0], raw: [[rxU, 0, rzU], [rxL, 0, 0]], err: err0 };
 }
+
+/**
+ * Arm IK in the body plane: upper arm and forearm turn about z only (rz), the elbow goes to the side of the
+ * shoulder→target line that the pole (x, y) points to. Used when the hand works in the plane of the body (a giant
+ * pushing himself up out of a hole), where a shortest-arc 3D solve through ~180° would flip its Euler angles.
+ */
+export function solveInPlane(skel, chain, target, lim = {}) {
+  const U = skel.byId[chain.upper], L = skel.byId[chain.lower], P = U.p;
+  const S = U.pivot, E = L.pivot, W = chain.endRest;
+  const T = P ? invXform(P.world, target) : target;
+  const ang = (x, y) => Math.atan2(y, x);
+  const wrap = a => Math.atan2(Math.sin(a), Math.cos(a));
+  const a = Math.hypot(E[0] - S[0], E[1] - S[1]), b = Math.hypot(W[0] - E[0], W[1] - E[1]);
+  const tx = T[0] - S[0];
+  // swing: a target in front of / behind the body plane (hands on the knees) turns the chain's plane about x at the
+  // shoulder first (only for a hand below the shoulder)
+  const dz = T[2] - S[2], swing = chain.swing && T[1] - S[1] < 0 ? Math.atan2(-dz, -(T[1] - S[1])) : 0;
+  const ty = swing ? -Math.hypot(T[1] - S[1], dz) : T[1] - S[1];
+  let d = Math.hypot(tx, ty);
+  const lo = Math.abs(a - b) + 1e-4, hi = (a + b) * .9995;
+  const err0 = Math.max(0, d - hi, lo - d);
+  const dd = Math.max(lo, Math.min(hi, d));
+  const phi = ang(tx, ty), al = Math.acos(Math.max(-1, Math.min(1, (a * a + dd * dd - b * b) / (2 * a * dd))));
+  const pole = chain.pole || [0, -1];
+  const side = s => Math.cos(phi + s * al) * pole[0] + Math.sin(phi + s * al) * pole[1];
+  const th = phi + (side(1) > side(-1) ? 1 : -1) * al;
+  const K = [Math.cos(th) * a, Math.sin(th) * a], Wp = [Math.cos(phi) * dd, Math.sin(phi) * dd];
+  const sh = ang(Wp[0] - K[0], Wp[1] - K[1]);
+  const r0 = ang(E[0] - S[0], E[1] - S[1]), r1 = ang(W[0] - E[0], W[1] - E[1]);
+  const lu = lim[chain.upper] || {}, ll = lim[chain.lower] || {};
+  // an angle and its ±2π twins: take the one inside (or nearest) the joint's range, so a raise past ±π stays continuous
+  const pick = (x, l) => {
+    if (!l) return x;
+    const c = [x, x - 2 * Math.PI, x + 2 * Math.PI], out = v => Math.max(0, l[0] - v, v - l[1]);
+    return clampTo(c.reduce((a, v) => out(v) < out(a) ? v : a), l);
+  };
+  const rzU = pick(wrap(th - r0), lu.rz), rzL = pick(wrap(sh - r1 - rzU), ll.rz);
+  if (swing) {
+    const e = euler(mat3mul(eulerMat(swing, 0, 0), eulerMat(0, 0, rzU)));
+    return { upper: [clampTo(e[0], lu.rx), clampTo(e[1], lu.ry), clampTo(e[2], lu.rz)], lower: [0, 0, rzL], raw: [e, [0, 0, rzL]], err: err0 };
+  }
+  return { upper: [0, 0, rzU], lower: [0, 0, rzL], raw: [[0, 0, wrap(th - r0)], [0, 0, wrap(sh - r1 - rzU)]], err: err0 };
+}

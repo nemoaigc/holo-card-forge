@@ -29,14 +29,16 @@ python3 pipeline/serve.py --port 8798                  # http://127.0.0.1:8798/v
 
 切卡：`#slug` 或 `?card=slug`（默认青眼）。点击：召唤 / 收回。
 
-`?mode=climb`（巨神兵，需配置 `viewer.climb`）：骨骼爬出。点击卡片播放，再点从卡内重播；拖拽转动卡片。
-- 根节点按"绕髋前倾 + 平移"关键帧驱动；手臂（上臂-前臂）三维两节 IK，腿（大腿-小腿）矢状面两节 IK，目标钉在窗口下沿、卡面、窗外地面、膝盖上；按 `viewer.climb.limits` 限位，并与 FK 混合。手脚着地时保持姿态（`src/ik.js` `orient`）。
-- 遮挡：卡面平面之后的部分只在窗口内可见；越出窗口的部分在卡面之前。卡平面附近、投影落在窗框上的部分按 `viewer.climb.emerge` 的深度淡入，不硬切。
-- 窗环（旧 art_rect 与真实窗口之间）：静止时显示印刷原像素（`layers/window/monster.png`，配置 `print_ring`），身体按 art_rect 裁剪；动作开始 0.4 s 内淡出，之后窗内只有背景和正在出来的这一份身体。召唤模式同样适用。
-- 结束时根节点正好到 `viewer.giant.out`，交给 giant 套件的随机待机行为。
+`?mode=climb`（巨神兵，需配置 `viewer.climb`）：卡片平放，巨神兵从窗口"洞"里爬上来。点击卡片播放，再点从头重播；拖拽转动（平放后只绕竖直轴转，俯仰限 ±12°）。
+- 卡片后倒约 76°，镜头俯角约 30°；窗口成为地上的洞（深 `shaft_depth`，远壁贴 `layers/window/background`，两侧壁延续边缘像素，越深越暗）。巨神兵的部件平面立在卡上，与卡面垂直、面向镜头（`giantBox` 绕 x 转 90°），沿竖直方向升起。
+- 卡面以下的部分只在洞口范围内可见：硬裁剪，边缘约 1.5 px 抗锯齿（`holo.js` windowClip），越深越暗（`clipShade`）。没有半透明淡入。
+- 手臂：在身体平面内两节 IK（`ik.js` `solveInPlane`，膝上扶手时允许平面外摆动）；腿：矢状面两节 IK；跪姿的大腿按膝盖目标点瞄准，小腿垂入洞内。目标钉在洞口两侧卡面、前沿、洞前卡面、膝盖上；限位见 `viewer.climb.limits`。
+- 手臂要从肩甲下大幅抬起，所以这个模式下躯干层和手臂层各用自己的权重场（`viewer.climb.fields`），躯干层里画着的前臂碎片按区域裁掉（`viewer.climb.erase`），静止画面不变。
+- 编排约 10.4 s：卡片后倒、窗内身体沉入黑暗 → 洞里透光扬尘 → 左右手先后拍在洞口两侧 → 双臂撑起，头冠先露 → 肩膀卡在洞口左右挤 → 上身出洞，右膝跪上前沿 → 左脚踏上卡面 → 右脚跟上，蹲伏喘息 → 双手扶膝站起 → 落定轻震，镜头回到可交互角度 → giant 套件随机待机。卡片保持平放：人物立回竖卡会横躺，平放时绕竖直轴转动也不会露出平面侧边以外的东西。
+- 窗环：静止时显示印刷原像素（`print_ring`），开始后 0.4 s 内淡出；召唤模式同样适用。
 - 评审：`node viewer/pixi3d/tools/climb.mjs frames|ring|joints|perf`，`python3 viewer/pixi3d/tools/climb_ring_check.py <ring 输出目录>`。
 
-参数：`?finish=common|secret` `?seed=n` `?renderer=webgl|webgpu` `?pose=rx,ry` `?spine=1` `?capture=1` `?relit=0`（不显示受光版，对照用） `?print=0`（窗环不显示印刷像素，对照用）
+参数：`?finish=common|secret` `?seed=n` `?renderer=webgl|webgpu` `?pose=rx,ry` `?spine=1` `?capture=1` `?relit=0`（不显示受光版，对照用） `?print=0`（窗环不显示印刷像素，对照用） `?only=torso,arm_l`（只显示这些层，评审用）
 
 `?spine=1` 只在本机存在 `viewer/spine/` 运行时与 `cards/jobs/<slug>/spine/` 导出时生效，否则回退自写骨骼。
 

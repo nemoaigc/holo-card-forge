@@ -66,7 +66,7 @@ if (mode === 'frames' || mode === 'ring') {
 } else if (mode === 'joints') {
   // 2× DPR crops that follow the shoulders, elbows, hips and knees through the climb (one row per time)
   const out = args[1], R = Number(opt('r', 80));
-  const times = (opt('times', '1.6,2.6,3.4,4.2,4.6,5.2,5.6,6.2,6.8,7.6,8.4')).split(',').map(Number);
+  const times = (opt('times', '3.3,3.8,4.6,5.0,5.8,6.6,7.5,8.6,9.4,10.4')).split(',').map(Number);
   const spots = [['shoulder_l', 'l_arm', 130, 330], ['elbow_l', 'l_fore', 150, 575], ['shoulder_r', 'r_arm', 880, 330], ['elbow_r', 'r_fore', 900, 570],
     ['hip_l', 'l_thigh', 400, 1040], ['knee_l', 'l_shin', 330, 1300], ['hip_r', 'r_thigh', 590, 1040], ['knee_r', 'r_shin', 600, 1300]];
   mkdirSync(out, { recursive: true });

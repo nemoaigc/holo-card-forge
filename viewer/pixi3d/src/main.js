@@ -66,6 +66,10 @@ async function main() {
     return r.json();
   });
   const V = cfg.viewer;
+  // climb: some planes weigh by their own field (viewer.climb.fields: plane → { default, keep | drop }, derived from
+  // viewer.weights), so an arm can swing far out from under its shoulder pad without dragging the torso along
+  const FIELDS = MODE === 'climb' && V.climb?.fields ? V.climb.fields : null;
+  if (FIELDS) for (const p of V.planes) if (FIELDS[p.id]) p.field = p.id;
   configureRig(V);
   if (V.title) document.title = `${V.title} · PixiJS 3D`;
   document.querySelector('.bar a')?.setAttribute('href', `../#${SLUG}`);
@@ -105,8 +109,13 @@ async function main() {
   rim.lookAt({ x: 0, y: 0, z: 0 });
   view.root.addChild(sun, rim);
 
+  // stand (drag yaw in climb mode) → card (tilt: the climb lays it flat) → giantBox (the monster's planes; in the
+  // climb it is turned upright on the flat card, so the body rises out of the window as out of a hole in the ground)
+  const stand = new Container3D();
+  view.root.addChild(stand);
   const card = new Container3D();
-  view.root.addChild(card);
+  stand.addChild(card);
+  const giantBox = new Container3D(), yawBox = new Container3D();
   const tex = url => Assets.load(url);
   const finishOn = (Q.get('finish') || 'secret') === 'secret';
 
@@ -121,16 +130,16 @@ async function main() {
   const [aL, aT, aW, aH] = space.win, cx = aL + aW / 2, cy = aT - aH / 2;
   const [bL, bT, bW, bH] = space.bgRect;
   const wallMat = new Material3D({ baseColor: 0x2a2a36, roughness: .85, metallic: 0, extraBits: [windowClipBit] });
-  const clippedExtra = [];
+  const clippedExtra = [], standWalls = [];
   const wall = (w, h, pos, rot) => card.addChild(new Mesh3D({ geometry: new PlaneGeometry({ width: w, height: h }), material: wallMat, position: pos, rotation: rot, castShadow: false }));
   if (V.window_walls === 'background') {
     // walls continue the background's own edge pixels toward the card face, so a wall seen at an angle (low camera,
     // yaw) reads as the scene, not as a dark bar
     const wallBg = new Material3D({ baseColorTexture: bgT, roughness: .8, doubleSided: true, emissive: { texture: bgT, color: 0xffffff, strength: .5 }, extraBits: [windowClipBit] });
     const e = .015, B = aT - aH, R = aL + aW;
-    const quad = (P, UV, n) => card.addChild(new Mesh3D({ castShadow: false, material: wallBg, geometry: new Geometry3D({
+    const quad = (P, UV, n) => standWalls.push(card.addChild(new Mesh3D({ castShadow: false, material: wallBg, geometry: new Geometry3D({
       positions: Float32Array.from(P.flat()), normals: Float32Array.from([n, n, n, n].flat()), uvs: Float32Array.from(UV.flat()),
-      indices: new Uint32Array([0, 1, 2, 0, 2, 3]) }) }));
+      indices: new Uint32Array([0, 1, 2, 0, 2, 3]) }) })));
     quad([[aL, aT, 0], [aL, aT, -D], [aL, B, -D], [aL, B, 0]], [[e, 0], [0, 0], [0, 1], [e, 1]], [1, 0, 0]);
     quad([[R, aT, 0], [R, B, 0], [R, B, -D], [R, aT, -D]], [[1 - e, 0], [1 - e, 1], [1, 1], [1, 0]], [-1, 0, 0]);
     quad([[aL, aT, 0], [R, aT, 0], [R, aT, -D], [aL, aT, -D]], [[0, e], [1, e], [1, 0], [0, 0]], [0, -1, 0]);
@@ -146,10 +155,20 @@ async function main() {
   bgMat.data.foilMix = [.34, .33, .33, bH / bW];
   const bg = new Mesh3D({ geometry: new PlaneGeometry({ width: bW, height: bH, flipV: true }), material: bgMat, position: { x: bL + bW / 2, y: bT - bH / 2, z: -D }, castShadow: false });
   card.addChild(bg);
+  standWalls.push(bg);
+  card.addChild(yawBox);
+  yawBox.addChild(giantBox);
 
   // ---- the dragon: skinned depth planes ----
   const ctx = { mean: Object.fromEntries(meta.planes.map(x => [x.id, x.depth_mean])) };
   if (V.weights) ctx.field = makeField(V.weights, meta);      // weighted mesh (smooth joints) instead of cutouts
+  if (V.weights && FIELDS) {
+    ctx.fields = {};
+    for (const [id, f] of Object.entries(FIELDS)) {
+      const regions = V.weights.regions.filter(r => (f.keep ? f.keep.includes(r.bone) : true) && !(f.drop || []).includes(r.bone));
+      ctx.fields[id] = makeField({ ...V.weights, default: f.default ?? V.weights.default, default_blend: f.default_blend ?? V.weights.default_blend, regions }, meta);
+    }
+  }
   const has = id => meta.planes.some(x => x.id === id);
   const skel = new Skeleton(space, ctx, has);
   const seed = Number(Q.get('seed')) || (Math.random() * 1e9) | 0;
@@ -174,7 +193,24 @@ async function main() {
   for (const p of PLANES) {
     const m = meta.planes.find(x => x.id === p.id);
     if (!m) continue;                  // this cache has the other plane set (rigid layers or rig segments)
-    const [img, nrm, px, dp] = await Promise.all([tex(`${DIR}${p.id}.png`), tex(`${DIR}${p.id}_n.png`), pixels(`${DIR}${p.id}.png`), pixels(`${DIR}${p.id}_d.png`)]);
+    let [img, nrm, px, dp] = await Promise.all([tex(`${DIR}${p.id}.png`), tex(`${DIR}${p.id}_n.png`), pixels(`${DIR}${p.id}.png`), pixels(`${DIR}${p.id}_d.png`)]);
+    // climb: stray bits of another part painted into this layer (forearm spikes in the torso) are cut out, so they
+    // cannot stay behind or stretch when that part swings far (viewer.climb.erase: layer → bones whose weight regions go)
+    const erase = MODE === 'climb' && V.climb?.erase?.[p.over || p.id];
+    if (erase) {
+      const [ox, oy] = meta.offset || [0, 0], [x0, y0] = m.box;
+      const c = document.createElement('canvas'); c.width = px.w; c.height = px.h;
+      const g = c.getContext('2d');
+      g.putImageData(new ImageData(new Uint8ClampedArray(px.d), px.w, px.h), 0, 0);
+      g.globalCompositeOperation = 'destination-out';
+      for (const r of V.weights.regions) if (erase.includes(r.bone)) {
+        g.beginPath();
+        r.poly.forEach(([X, Y], i) => (i ? g.lineTo : g.moveTo).call(g, X + ox - x0, Y + oy - y0));
+        g.closePath(); g.fill();
+      }
+      px = { w: px.w, h: px.h, d: g.getImageData(0, 0, px.w, px.h).data };
+      img = Texture.from(c);
+    }
     const pl = buildPlane(p, m.box, channel(px, 3), channel(dp, 0), space, skel, ctx);
     const geometry = new Geometry3D({ positions: Float32Array.from(pl.rest), normals: Float32Array.from(pl.nrm), uvs: pl.uvs, indices: pl.indices, dynamic: true, quantizeNormals: false });
     const isNeck = p.id === eyePlane || p.over === eyePlane;   // an overlay on the eye plane glows too
@@ -186,7 +222,7 @@ async function main() {
       extraBits: isNeck ? [foilBit, windowClipBit, eyeBit] : [foilBit, windowClipBit],
     });
     const caster = new Mesh3D({ geometry, material: shadowMat, castShadow: !p.over, receiveShadow: false });
-    if (!p.over) card.addChild(caster);
+    if (!p.over) giantBox.addChild(caster);
     mat.data.foilMix = [.34, .33, .33, 1];
     if (isNeck && meta.eye) {
       const [ex, ey, er] = meta.eye, [x0, y0, x1, y1] = m.box;
@@ -197,8 +233,34 @@ async function main() {
     // blended meshes sort back to front by origin, and every plane's origin is the card's: with overlays the tie
     // must resolve in stack order (base, its overlay, next base …), so each plane's origin steps forward a hair
     if (V.summon_overlays) { mesh.position.z = planes.length * 5e-4; caster.position.z = mesh.position.z; }
-    card.addChild(mesh);
+    giantBox.addChild(mesh);
     planes.push({ p, pl, geometry, mat, mesh, caster });
+  }
+  // ---- the shaft under the flat card (climb): the window as a hole in the ground. The far wall carries the whole
+  // background (sky at the lip, pillars further down), the side walls its edge columns; below one image height the
+  // walls continue the bottom row into the dark (clipShade darkens everything below the card with depth)
+  const shaft = [];
+  if (CLIMB) {
+    const DS = V.climb.shaft_depth ?? 3.8, R = aL + aW, Bt = aT - aH, Hw = aW, e = .012;
+    const shaftMat = new Material3D({ baseColorTexture: bgT, roughness: .85, doubleSided: true, emissive: { texture: bgT, color: 0xffffff, strength: .5 }, extraBits: [windowClipBit] });
+    const floorMat = new Material3D({ baseColor: 0x050508, roughness: 1, extraBits: [windowClipBit] });
+    const quad = (P, UV, n, mat = shaftMat) => {
+      const m = new Mesh3D({ castShadow: false, material: mat, visible: false, geometry: new Geometry3D({
+        positions: Float32Array.from(P.flat()), normals: Float32Array.from([n, n, n, n].flat()), uvs: Float32Array.from(UV.flat()),
+        indices: new Uint32Array([0, 1, 2, 0, 2, 3]) }) });
+      card.addChild(m); shaft.push(m);
+    };
+    const z1 = -Hw;
+    quad([[aL, aT, 0], [R, aT, 0], [R, aT, z1], [aL, aT, z1]], [[0, 0], [1, 0], [1, 1], [0, 1]], [0, -1, 0]);              // far wall: the image
+    quad([[aL, aT, z1], [R, aT, z1], [R, aT, -DS], [aL, aT, -DS]], [[0, 1 - e], [1, 1 - e], [1, 1], [0, 1]], [0, -1, 0]);
+    quad([[aL, Bt, 0], [aL, aT, 0], [aL, aT, z1], [aL, Bt, z1]], [[0, 0], [e, 0], [e, 1], [0, 1]], [1, 0, 0]);               // left
+    quad([[aL, Bt, z1], [aL, aT, z1], [aL, aT, -DS], [aL, Bt, -DS]], [[0, 1 - e], [e, 1 - e], [e, 1], [0, 1]], [1, 0, 0]);
+    quad([[R, aT, 0], [R, Bt, 0], [R, Bt, z1], [R, aT, z1]], [[1 - e, 0], [1, 0], [1, 1], [1 - e, 1]], [-1, 0, 0]);         // right
+    quad([[R, aT, z1], [R, Bt, z1], [R, Bt, -DS], [R, aT, -DS]], [[1 - e, 1 - e], [1, 1 - e], [1, 1], [1 - e, 1]], [-1, 0, 0]);
+    quad([[aL, Bt, 0], [aL, Bt, -DS], [R, Bt, -DS], [R, Bt, 0]], [[0, 1 - e], [0, 1], [1, 1], [1, 1 - e]], [0, 1, 0]);    // near wall
+    quad([[aL, Bt, -DS], [aL, aT, -DS], [R, aT, -DS], [R, Bt, -DS]], [[0, 0], [0, 1], [1, 1], [1, 0]], [0, 0, 1], floorMat);
+    clippedExtra.push(shaftMat, floorMat);
+    window.__shaftMat = shaftMat;
   }
   // the printed ring (viewer.print_ring): between the old art rect and the window the card shows the print, not the
   // outpainted body. layers/window/monster.png on the torso's surface, clipped to the ring; the body is clipped to the
@@ -229,17 +291,19 @@ async function main() {
       mat.data.foilMix = [.34, .33, .33, 1]; mat.data.foil = 0;
       const mesh = new Mesh3D({ geometry, material: mat, castShadow: false, receiveShadow: true });
       mesh.position.z = (planes.length + 1) * 5e-4;
-      card.addChild(mesh);
+      giantBox.addChild(mesh);
       print = { p, pl, geometry, mat, mesh };
     } catch (e) { console.warn('print ring unavailable:', e.message); }
   }
   window.__verts = planes.reduce((n, x) => n + x.pl.count, 0);
   if (Q.has('nomonster')) for (const x of planes) x.mesh.visible = x.caster.visible = false;   // review: the empty window
+  const ONLY = Q.get('only')?.split(',');                                                     // review: ?only=arm_l,torso
+  const shown = x => !ONLY || ONLY.includes(x.p.over || x.p.id);
+  for (const x of planes) if (!shown(x)) x.mesh.visible = false;
   const eyeMats = planes.filter(x => x.p.id === eyePlane || x.p.over === eyePlane).map(x => x.mat);
   const clipped = [wallMat, bgMat, ...clippedExtra, ...planes.map(x => x.mat), ...(print ? [print.mat] : [])];
   const clipWin = [aL, aT, aL + aW, aT - aH];
   const [rL, rT, rW, rH] = space.artRect, clipArt = [rL, rT, rL + rW, rT - rH];
-  const emerge = CLIMB ? (V.climb.emerge ?? .05) : 0;
   let ringS = 1, showMonster = true, behindOnly = 0;
   const updateClip = () => {
     // card rotation R = Rz·Ry·Rx (Euler XYZ); world → local is Rᵀ. Columns of R from the node's world matrix.
@@ -247,10 +311,11 @@ async function main() {
     const e = m.elements ?? m.data ?? m;
     const r0 = [e[0], e[1], e[2], 0], r1 = [e[4], e[5], e[6], 0], r2 = [e[8], e[9], e[10], 0];   // local axes in world = rows of Rᵀ
     const c = cam.position, C = [r0[0] * c.x + r0[1] * c.y + r0[2] * c.z, r1[0] * c.x + r1[1] * c.y + r1[2] * c.z, r2[0] * c.x + r2[1] * c.y + r2[2] * c.z, 0];
-    for (const mt of clipped) { mt.data.clipR0 = r0; mt.data.clipR1 = r1; mt.data.clipR2 = r2; mt.data.clipCam = C; mt.data.clipWin = clipWin; mt.data.clipArt = clipArt; }
+    const shade = motion.shade ? [...motion.shade, 1] : [1, 0, 1, 0];
+    for (const mt of clipped) { mt.data.clipR0 = r0; mt.data.clipR1 = r1; mt.data.clipR2 = r2; mt.data.clipCam = C; mt.data.clipWin = clipWin; mt.data.clipArt = clipArt; mt.data.clipShade = shade; }
     // ring: at rest the body is cut at the art rect and the print fills the ring; moving, the print fades over the body
     const rest = print && ringS > .999 ? 1 : 0;
-    for (const x of planes) x.mat.data.clipFade = [emerge, rest, behindOnly, 0];
+    for (const x of planes) x.mat.data.clipFade = [0, rest, behindOnly, 0];
     if (print) {
       print.mat.data.clipFade = [0, 2, behindOnly, 0];
       print.mat.data.baseColor = [1, 1, 1, ringS];
@@ -295,7 +360,8 @@ async function main() {
       if (!drag.on) return;
       const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
       drag.x = e.clientX; drag.y = e.clientY; drag.moved += Math.abs(dx) + Math.abs(dy);
-      rot.ty = Math.max(-50, Math.min(50, rot.ty + dx * .25)); rot.tx = Math.max(-35, Math.min(35, rot.tx + dy * .2));
+      const px = motion.tilt > .1 ? 12 : 35;          // the flat table only tips a little (the giant stands on it)
+      rot.ty = Math.max(-50, Math.min(50, rot.ty + dx * .25)); rot.tx = Math.max(-px, Math.min(px, rot.tx + dy * .2));
       lastInput = performance.now() + 4000;
       return;
     }
@@ -315,7 +381,20 @@ async function main() {
     const k = 1 - Math.exp(-dt * 7);
     rot.x += (rot.tx - rot.x) * k; rot.y += (rot.ty - rot.y) * k;
     // a giant striking at the viewer turns the card face-on (a planar arm swung forward reads as paper at a yaw)
-    card.rotation.set(rot.x * DEG, rot.y * DEG * (1 - .75 * (motion.faceOn || 0)), 0);
+    if (CLIMB) {
+      // climb: the card tilts back flat (motion.tilt), the drag turns the whole table about the vertical; the giant's
+      // box stands upright on it (motion.box) once he is in the hole
+      stand.rotation.set(0, rot.y * DEG, 0);
+      card.rotation.set(-(motion.tilt || 0) + rot.x * DEG, 0, 0);
+      // standing on the card he keeps turning toward the viewer as the table is dragged round (about his own vertical,
+      // through his body): a flat body seen face-on, never edge-on
+      const bx = motion.box, py = motion.faceY ?? 0, fk = motion.faceK || 0;
+      yawBox.position.set(0, py, 0); yawBox.rotation.set(0, 0, -rot.y * DEG * .8 * fk);
+      giantBox.rotation.set(bx.rx, 0, 0); giantBox.position.set(bx.x, bx.y - py, bx.z);
+      for (const m of standWalls) m.visible = !motion.shaft;
+      for (const m of shaft) m.visible = !!motion.shaft;
+      if (window.__shaftMat) window.__shaftMat.emissive.strength = .5 + (motion.flashOut ?? 0) * 2.2;
+    } else card.rotation.set(rot.x * DEG, rot.y * DEG * (1 - .75 * (motion.faceOn || 0)), 0);
     motion.spine?.update(dt);
     motion.step(dt);
     skel.update();
@@ -343,12 +422,20 @@ async function main() {
       const k = motion.fadeK ?? u * u * (3 - 2 * u);
       x.mat.data.baseColor = [1, 1, 1, k];
       if (x.mat.emissive) x.mat.emissive.strength = DRAGON_SELF * k;
-      x.mesh.visible = showMonster && k > .002;
+      x.mesh.visible = showMonster && shown(x) && k > .002;
     }
     const flash = motion.flashOut ?? motion.flash;
     if (bgMat.emissive) bgMat.emissive.strength = .5 + flash * 1.4;
     bloom.intensity = .7 + flash * .5;
-    if (motion.camK == null) cam.position.set(motion.shake.x * .03, motion.shake.y * .03, CAM_Z);
+    if (motion.view) {
+      // climb: orbit camera around a card-local target (pitch down, distance); impacts kick the field of view
+      const v = motion.view, tw = toWorld(v.target), p = v.pitch * DEG;
+      camTarget.x = tw[0]; camTarget.y = tw[1]; camTarget.z = tw[2];
+      cam.position.set(tw[0] + motion.shake.x * .03, tw[1] + v.dist * Math.sin(p) + motion.shake.y * .03, tw[2] + v.dist * Math.cos(p));
+      cam.lookAt(camTarget);
+      cam.fov = v.fov - 2.2 * (motion.fovKick || 0);
+      card.position.set(0, 0, -.02 * motion.jolt);
+    } else if (motion.camK == null) cam.position.set(motion.shake.x * .03, motion.shake.y * .03, CAM_Z);
     else {
       // giant: the camera sinks and looks up while he is out (low angle); impacts kick the field of view
       const k = smoothstep(motion.camK);
@@ -376,8 +463,8 @@ async function main() {
     const p = [space.x(X) * k, space.y(Y) * k, z];
     return [0, 1, 2].map(i => M.r[i * 3] * p[0] + M.r[i * 3 + 1] * p[1] + M.r[i * 3 + 2] * p[2] + M.t[i]);
   }
-  function toWorld(q) {
-    const g = card.getGlobalTransform ? card.getGlobalTransform() : card.worldTransform;
+  function toWorld(q, node = card) {
+    const g = node.getGlobalTransform ? node.getGlobalTransform() : node.worldTransform;
     const e = g.elements ?? g.data ?? g;
     return [0, 1, 2].map(i => e[i] * q[0] + e[4 + i] * q[1] + e[8 + i] * q[2] + e[12 + i]);
   }
@@ -398,9 +485,12 @@ async function main() {
   function spawnImpact(ev) {
     const G = V.giant || {}, pts = ev.at === 'feet' ? (G.feet || []).map(p => ['root', ...p])
       : ev.at === 'window' ? (G.window || []).map(p => [null, ...p])
+      : ev.at === 'rim' ? (V.climb?.rim || []).map(p => [null, ...p])
+      : Array.isArray(ev.at) ? [[null, ...ev.at]]
       : G.points?.[ev.at] ? [[ev.at, ...G.points[ev.at]]] : [];
+    if (ev.card) pts.push(['card']);
     for (const [id, X, Y] of pts) {
-      const w = toWorld(cardLocal(id, X, Y));
+      const w = id === 'card' ? toWorld(ev.card, card) : toWorld(cardLocal(id, X, Y), id ? giantBox : card);
       if (ev.dust) particles.burst('dust', w, Math.round(ev.dust / pts.length), ev.s || .5);
       if (ev.spark) particles.burst('spark', w, Math.round(ev.spark / pts.length), ev.s || .5);
     }
@@ -417,12 +507,12 @@ async function main() {
       // screen position (CSS px) of an art-px point carried by a bone, for review close-ups
       screen(id, X, Y) {
         const q = cardLocal(id, X, Y);
-        return [...toScreen(toWorld(q)), q[2]];
+        return [...toScreen(toWorld(q, giantBox)), q[2]];
       },
       config: () => V,
       // review: hide / show the monster (the ring check renders the same instant with the background only)
       behind(on) { behindOnly = on ? 1 : 0; },
-      monster(on) { showMonster = on; for (const x of planes) if (x.p.fade !== 'out') x.mesh.visible = x.caster.visible = on; },
+      monster(on) { showMonster = on; for (const x of planes) if (x.p.fade !== 'out') x.mesh.visible = on; },   // shadows stay: the comparison is about the body itself
       // screen boxes (CSS px) of the window and the old art rect on the card face
       windowScreen() {
         const box = ([l, t, r, b]) => [[l, t], [r, t], [r, b], [l, b]].map(([x, y]) => toScreen(toWorld([x, y, 0])));

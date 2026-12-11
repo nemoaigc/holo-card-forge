@@ -29,7 +29,7 @@ export function configure(viewer) {
   BONES = viewer.bones;
   // summon_overlays: every plane gets "<id>_u", the summoned look on the same surface, drawn right after it
   PLANES = viewer.summon_overlays
-    ? viewer.planes.flatMap(p => [p, { id: `${p.id}_u`, over: p.id, eps: .002, fade: 'out', bones: p.bones, rough: p.rough }])
+    ? viewer.planes.flatMap(p => [p, { id: `${p.id}_u`, over: p.id, eps: .002, fade: 'out', bones: p.bones, rough: p.rough, field: p.field }])
     : viewer.planes;
   PLANE = Object.fromEntries(PLANES.map(p => [p.id, p]));
 }
@@ -167,7 +167,7 @@ export function buildPlane(plane, box, alpha, depth, space, skel, ctx) {
   const pin = new Float32Array(nv);
   // weighted mesh (ctx.field): every vertex blends up to 4 bones from the card's shared weight field; otherwise
   // (cutout rigs) the plane's own bones by distance
-  const field = ctx.field;
+  const field = (plane.field && ctx.fields?.[plane.field]) || ctx.field;     // a plane may weigh by its own field (plane.field)
   const bones = field ? field.bones.map(id => skel.byId[id]) : plane.bones.map(id => skel.byId[id]);
   const K = field ? Math.min(4, bones.length) : Math.min(3, bones.length);
   const wIdx = new Uint8Array(nv * K), wVal = new Float32Array(nv * K);

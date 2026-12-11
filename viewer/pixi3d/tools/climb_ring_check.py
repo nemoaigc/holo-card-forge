@@ -1,14 +1,15 @@
-"""Window ring check for the skeletal climb (review only; reads `climb.mjs ring` output).
+"""Hole check for the climb (review only; reads `climb.mjs ring` output).
 
 For every frame there are three renders of the same instant: f<NNN>.png (as seen), f<NNN>_bg.png (monster hidden)
-and f<NNN>_in.png (only what is behind the card plane, i.e. still inside the window). Per frame:
+and f<NNN>_in.png (only what is below / behind the card plane). Per frame:
 
-  inside  share of the window (screen quad of the hole) where something of the monster behind the card plane shows
-  ring    the same, only in the ring between the old art rect and the window (where a printed second body used to stay)
+  inside   share of the window (the hole, as a screen quad) where monster below the card plane shows
+  ring     the same, only in the ring between the old art rect and the window (where a printed second body used to stay)
+  outside  monster pixels below the card plane that show OUTSIDE the hole (+3 px): a body on the card face that is
+           not the one coming out of the hole. Must be 0 in every frame.
 
-After the last part has come through the window, both must be 0: anything left would be body in the frame that is
-not the body in front of the card. Writes ring_check.json, ring_check.png (curves) and ring_frames.jpg (sampled
-frames, red = monster behind the card plane inside the window ring, yellow = inside the art rect).
+Writes ring_check.json, ring_check.png (curves) and ring_frames.jpg (sampled frames; red = monster below the card
+plane inside the window ring, yellow = inside the art rect, magenta = outside the hole).
 
     python3 viewer/pixi3d/tools/climb_ring_check.py <dir> [--out <dir>]
 """
@@ -52,15 +53,18 @@ def main():
         bg = np.asarray(Image.open(d / f'{name}_bg.png').convert('RGB'), dtype=np.int16)
         inn = np.asarray(Image.open(d / f'{name}_in.png').convert('RGB'), dtype=np.int16)
         h, w = im.shape[:2]
-        win = erode(quad_mask(fr['win']['window'], w, h, s), 3)        # 1.5 CSS px off the bevel's antialiased edge
+        full = quad_mask(fr['win']['window'], w, h, s)
+        win = erode(full, 3)                                           # 1.5 CSS px off the bevel's antialiased edge
+        grow = ~erode(~full, 3)                                        # and 1.5 px beyond it
         art = quad_mask(fr['win']['art'], w, h, s)
         ring = win & ~art
         body = np.abs(inn - bg).sum(2) > a.thresh
         inside = float((body & win).sum() / max(1, win.sum()))
         ringv = float((body & ring).sum() / max(1, ring.sum()))
+        out_px = int((body & ~grow).sum())
         rows.append({'t': fr['t'], 'ringK': fr.get('ring'), 'mode': fr.get('mode'), 'inside': round(inside, 5), 'ring': round(ringv, 5),
-                     'ring_px': int((body & ring).sum())})
-        samples.append((fr['t'], name, body & ring, body & win & art))
+                     'ring_px': int((body & ring).sum()), 'outside_px': out_px})
+        samples.append((fr['t'], name, body & ring, body & win & art, body & ~grow))
     # the climb is out of the window once nothing behind the card plane shows any more and stays so
     clear = None
     for i, r in enumerate(rows):
@@ -68,7 +72,7 @@ def main():
             clear = r['t']
             break
     after = [r for r in rows if clear is not None and r['t'] >= clear]
-    summary = {'frames': len(rows), 'clear_from_s': clear, 'max_ring_after_clear': max((r['ring'] for r in after), default=None),
+    summary = {'frames': len(rows), 'max_outside_px': max(r['outside_px'] for r in rows), 'clear_from_s': clear, 'max_ring_after_clear': max((r['ring'] for r in after), default=None),
                'max_inside_after_clear': max((r['inside'] for r in after), default=None),
                'ring_while_resting': [r['ring'] for r in rows if r['ringK'] and r['ringK'] > .999][:1]}
     (out / 'ring_check.json').write_text(json.dumps({'summary': summary, 'rows': rows}, indent=1))
@@ -93,8 +97,9 @@ def main():
     # sampled frames with the masks
     pick = [x for x in samples if abs((x[0] * 2) - round(x[0] * 2)) < 1e-6][::1]
     tiles = []
-    for t, name, rm, am in pick:
+    for t, name, rm, am, om in pick:
         im = np.asarray(Image.open(d / f'{name}.png').convert('RGB')).copy()
+        im[om] = np.array([255, 0, 255], dtype=np.uint8)
         im[rm] = (im[rm] * .35 + np.array([255, 0, 0]) * .65).astype(np.uint8)
         im[am] = (im[am] * .6 + np.array([255, 230, 0]) * .4).astype(np.uint8)
         tile = Image.fromarray(im).resize((im.shape[1] // 4, im.shape[0] // 4))
