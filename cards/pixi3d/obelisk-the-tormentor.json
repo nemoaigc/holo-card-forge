@@ -89,6 +89,127 @@
    " Match the upper body exactly in colour and texture; the legs must not look smoother or brighter than the chest."
   ]
  },
+ "climb": {
+  "_note": "Climb-out frames (pipeline/climb_frames.py, viewer ?mode=climb). Canvas/coordinates in art px; z in world units (card width 2, face at 0, window floor at -0.6).",
+  "canvas": [
+   -450,
+   -600,
+   1438,
+   1760
+  ],
+  "work_scale": 0.875,
+  "final": {
+   "scale": 1.0,
+   "shift": [
+    0,
+    -390
+   ]
+  },
+  "descreen": 1.0,
+  "prompt": "Image 1 is one frame of a hand-drawn animation. The colossal blue armoured giant Obelisk the Tormentor (the monster painted in the trading card of image 2) is climbing out of his card toward the viewer. In image 1 the card is the flat orange slab; the rectangle inside it is the card's art window, an opening shown as flat magenta, and everything around the card is flat magenta too. Image 3 shows where he ends: standing in front of the card. Draw the NEXT frame: {step} Rules: keep the canvas, the camera and the orange slab with its opening exactly where they are and the same size. He is the same character at the same scale as in image 1 and image 3: same anatomy, armour, horns and back blades, same blue colours, heavy black ink line art, hatching and coarse halftone print texture as the painting in image 2; light from the upper left. Any part of his body that is still behind the card is hidden by the orange slab and only seen through the opening; parts that have come out are drawn over the slab. Only the giant may cover the slab. Every empty area stays flat pure magenta (#FF00FF) and the slab stays flat orange: no scenery, no shadows on them, no glow, dust, debris, motion lines or text.",
+  "steps": [
+   "He stirs: he leans a little toward the viewer and lowers his head, his huge fists start to rise toward the bottom edge of the opening.",
+   "He reaches out: both huge hands come out of the opening and grab the side edges of the window, the left hand curls its fingers over the left edge of the opening and the right hand over the right edge, fingers over the orange slab. Head and shoulders are still inside.",
+   "Gripping both edges he pulls himself forward: his head and the horns push out of the opening toward the viewer, a little larger than before, the horns now drawn over the slab beside the top of the opening.",
+   "Head, horns and the huge shoulder pads are out in front of the card; his chest is in the opening; his elbows bend as he pushes on the edges.",
+   "He pushes up and out with his arms: chest and stomach come through the opening, his body leans forward over the bottom edge of the window.",
+   "He lifts his right leg (on the image's left): the knee and the clawed foot come up out of the opening over the bottom edge of the window.",
+   "His right foot (on the image's left) steps down in front of the card, over the slab below the window; his weight shifts onto it, the hands still on the edges.",
+   "He is out in front of the card now. He starts to drop into a landing crouch: knees bend outward, his body sinks about 150 pixels lower, fists swing forward. Same size as in image 1: do not shrink or enlarge him.",
+   "Deepest point of the landing crouch in front of the card: knees deeply bent, body low, head lowered and pushed forward, both fists planted on the ground beside his feet. Same size as in image 1: do not shrink or enlarge him.",
+   "He pushes up out of the crouch: legs half straightened, back rising, fists leaving the ground, head coming up. Same size as in image 1.",
+   "He rises further, legs nearly straight, chest up, arms hanging down beside the body, close to the pose of image 3. Same size as in image 1 and image 3.",
+   "He stands up fully, almost exactly the pose, position and size of the giant in image 3, head raised."
+  ],
+  "fps": 12,
+  "hold": [
+   7,
+   2,
+   3,
+   2,
+   2,
+   2,
+   2,
+   3,
+   2,
+   2,
+   3,
+   2,
+   2,
+   2
+  ],
+  "z": [
+   {
+    "top": -0.26,
+    "bottom": -0.26
+   },
+   {
+    "top": -0.18,
+    "bottom": -0.28
+   },
+   {
+    "top": -0.1,
+    "bottom": -0.28
+   },
+   {
+    "top": 0.08,
+    "bottom": -0.25
+   },
+   {
+    "top": 0.22,
+    "bottom": -0.2
+   },
+   {
+    "top": 0.3,
+    "bottom": -0.08
+   },
+   {
+    "top": 0.32,
+    "bottom": 0.08
+   },
+   {
+    "top": 0.36,
+    "bottom": 0.18
+   },
+   {
+    "top": 0.38,
+    "bottom": 0.26
+   },
+   {
+    "top": 0.42,
+    "bottom": 0.32
+   },
+   {
+    "top": 0.46,
+    "bottom": 0.42
+   },
+   {
+    "top": 0.5,
+    "bottom": 0.46
+   },
+   {
+    "top": 0.52,
+    "bottom": 0.5
+   },
+   {
+    "top": 0.52,
+    "bottom": 0.52
+   }
+  ],
+  "relief": 0.18,
+  "front_eps": 0.03,
+  "front_ramp": 0.0004,
+  "pin_px": 95,
+  "fx": [
+   {"at": 1, "shake": 0.25, "flash": 0.3},
+   {"at": 2, "shake": 0.7, "dust": [[0, 520], [958, 540]], "n": 12, "s": 0.4},
+   {"at": 3, "shake": 0.4, "flash": 0.5},
+   {"at": 5, "shake": 0.8, "dust": [[150, 980], [810, 980]], "n": 14, "s": 0.5},
+   {"at": 7, "shake": 0.6, "dust": [[420, 1480]], "n": 10, "s": 0.5},
+   {"at": 9, "shake": 1.0, "dust": [[230, 1640], [700, 1640]], "n": 22, "s": 0.8}
+  ],
+  "idle": {"period": 2.6, "breath": 0.012, "cam": 1}
+ },
  "viewer": {
   "motion": "giant",
   "title": "オベリスクの巨神兵",

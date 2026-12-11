@@ -241,13 +241,17 @@ class Client:
                 raise NB3Error("Invalid inline image", finish=finish) from None
         return None, finish, finish or "NO_IMAGE"
 
-    def generate(self, kind, image, job, *, prompt=None, label=None, size="2K"):
-        """`prompt` overrides PROMPTS[kind] for templated layers (pipeline/parts.py); `label` names the call in the log."""
+    def generate(self, kind, image, job, *, prompt=None, label=None, size="2K", refs=()):
+        """`prompt` overrides PROMPTS[kind] for templated layers (pipeline/parts.py); `label` names the call in the log.
+        `refs`: extra reference images sent after the main one (unpadded; the output follows the main image's frame)."""
         geometry = Geometry.for_size(image.size)
         data = png_bytes((pad_clear if kind in ("body", "part") else pad_image)(image, geometry))
+        extra = [png_bytes(r) for r in refs]
         config = config_for(kind, geometry, size)
         prompt = PROMPTS[kind] if prompt is None else prompt
         identity = [self.model, prompt, hashlib.sha256(data).hexdigest(), config]
+        if extra:
+            identity.append([hashlib.sha256(x).hexdigest() for x in extra])
         digest = hashlib.sha256(json.dumps(identity, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
         cached = self.cache / (digest + ".png")
         self.last_raw = cached          # full-resolution provider output (before restore), for experiments
@@ -271,8 +275,8 @@ class Client:
                 else:
                     record(0, "ok", hit=True, finish=finish)
                     return result
-            parts = [{"text": prompt}, {"inline_data": {"mime_type": "image/png",
-                      "data": base64.b64encode(data).decode("ascii")}}]
+            parts = [{"text": prompt}] + [{"inline_data": {"mime_type": "image/png",
+                      "data": base64.b64encode(x).decode("ascii")}} for x in (data, *extra)]
             body = json.dumps({"contents": [{"parts": parts}], "generationConfig": config}).encode()
             for attempt in (1, 2):
                 started = time.monotonic()

@@ -10,8 +10,12 @@ import { foilBit, windowClipBit } from './holo.js';
 import { configure as configureFlyer, Motion } from './motion.js';
 import { buildPlane, CAM_Z, CARD_W, configure as configureRig, makeField, makeSpace, PLANES, Skeleton, skin } from './rig.js';
 
+// the hash may carry its own query: #obelisk-the-tormentor?mode=climb
+const [HASH_SLUG, HASH_Q] = location.hash.slice(1).split('?');
 const Q = new URLSearchParams(location.search);
-const SLUG = location.hash.slice(1) || Q.get('card') || 'blue-eyes-white-dragon';
+for (const [k, v] of new URLSearchParams(HASH_Q || '')) Q.set(k, v);
+const SLUG = HASH_SLUG || Q.get('card') || 'blue-eyes-white-dragon';
+const MODE = Q.get('mode') || 'summon';
 const CFG = `../../cards/pixi3d/${SLUG}.json`;
 addEventListener('hashchange', () => location.reload());
 const JOB = `../../cards/jobs/${SLUG}/`;
@@ -20,7 +24,7 @@ const CAPTURE = Q.has('capture');
 const D = .6;                                  // window recess depth (world units; card width = 2)
 const DEG = Math.PI / 180;
 // share of the painted colour the dragon shows unlit; the rest comes from the lights (keeps the printed tone)
-const DRAGON_SELF = Number(new URLSearchParams(location.search).get('self')) || .1;
+const DRAGON_SELF = Number(Q.get('self')) || .1;
 
 const eyeBit = {
   name: 'dragonEye',
@@ -139,6 +143,16 @@ async function main() {
   bgMat.data.foilMix = [.34, .33, .33, aH / aW];
   const bg = new Mesh3D({ geometry: new PlaneGeometry({ width: aW, height: aH, flipV: true }), material: bgMat, position: { x: cx, y: cy, z: -D }, castShadow: false });
   card.addChild(bg);
+
+  // ---- climb mode: a frame sequence instead of the rig (viewer/pixi3d/src/climb.js) ----
+  if (MODE === 'climb') {
+    const setFinish = on => { faceMat.data.foil = on ? .75 : 0; bgMat.data.foil = on ? .55 : 0; };
+    setFinish(finishOn);
+    document.querySelectorAll('[data-finish]').forEach(b => b.addEventListener('click', () => setFinish(b.dataset.finish === 'secret')));
+    const { runClimb } = await import('./climb.js');
+    return runClimb({ app, view, card, cam, space, stage, particles, bloom, sun, bgMat, JOB, CAPTURE, Q, selfLight: DRAGON_SELF,
+      clipped: [wallMat, bgMat, ...clippedExtra], clipWin: [aL, aT, aL + aW, aT - aH] });
+  }
 
   // ---- the dragon: skinned depth planes ----
   const ctx = { mean: Object.fromEntries(meta.planes.map(x => [x.id, x.depth_mean])) };
