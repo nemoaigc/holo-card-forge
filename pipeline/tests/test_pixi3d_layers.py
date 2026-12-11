@@ -47,7 +47,7 @@ class BuildTest(unittest.TestCase):
                 {"id": "torso", "src": "parts/body.png", "rest": True},
                 {"id": "head", "src": "parts/body.png", "poly": [(25, 25), (175, 25), (175, 100), (25, 100)]},
             ]}
-            with patch.object(P, "JOBS", jobs), patch.dict(P.PLANES, planes):
+            with patch.object(P, "JOBS", jobs), patch.object(P, "OVERLAP", 40), patch.dict(P.PLANES, planes):
                 meta = P.build("toy")
             out = L / "pixi3d"
             self.assertEqual([p["id"] for p in meta["planes"]], ["wing", "torso", "head"])
@@ -59,6 +59,13 @@ class BuildTest(unittest.TestCase):
             self.assertGreater(tb[1], 50)
             self.assertLessEqual(hb[3], 100 + 8 + P.FEATHER * 3)
             self.assertTrue((head[..., 3] > 200).any() and (torso[..., 3] > 200).any())
+            # torso + head together stay opaque across the head's feathered cut (no see-through band at the joint)
+            ox, oy = meta["offset"]
+            cov = np.zeros((200, 200), np.float32)
+            for img, (x0, y0, x1, y1) in ((torso, tb), (head, hb)):
+                a = img[..., 3] / 255.
+                cov[y0 - oy:y1 - oy, x0 - ox:x1 - ox] = a + cov[y0 - oy:y1 - oy, x0 - ox:x1 - ox] * (1 - a)
+            self.assertGreater(cov[60:140, 60:140].min(), .97)
             face = np.asarray(Image.open(out / "face.png"))
             self.assertEqual(face[180, 150, 3], 0)     # art window cut out
             self.assertEqual(face[10, 10, 3], 255)

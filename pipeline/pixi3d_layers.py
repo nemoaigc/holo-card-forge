@@ -34,10 +34,10 @@ PLANES = {
         {"id": "wing_far", "src": "parts/wing_r.png", "extend": "right"},
         {"id": "wing_near", "src": "parts/wing_l.png", "extend": "left"},
         {"id": "tail", "src": "parts/body.png",
-         "poly": [(0, 740), (350, 735), (440, 805), (445, 955), (335, 995), (330, 1304), (0, 1304)],
-         "under": [(0, 700), (420, 700), (530, 800), (530, 980), (380, 1020), (350, 1304), (0, 1304)]},
+         "poly": [(-600, 740), (350, 735), (440, 805), (445, 955), (335, 995), (330, 1800), (-600, 1800)],
+         "under": [(-600, 700), (420, 700), (530, 800), (530, 980), (380, 1020), (350, 1800), (-600, 1800)]},
         {"id": "leg", "src": "parts/body.png",
-         "poly": [(425, 975), (520, 945), (600, 985), (610, 1250), (415, 1250)]},
+         "poly": [(425, 975), (520, 945), (600, 985), (610, 1800), (415, 1800)]},
         {"id": "torso", "src": "parts/body.png", "rest": True},
         {"id": "neck", "src": "parts/body.png",
          "poly": [(500, 120), (1030, 120), (1030, 445), (775, 435), (752, 560), (555, 575), (538, 425), (495, 385)]},
@@ -46,7 +46,19 @@ PLANES = {
     ],
 }
 FEATHER = 10      # px, soft edge of a region cut
-OVERLAP = 26      # px the torso keeps under a front plane
+UNDER = 60        # px a plane behind the torso keeps under it
+OVERLAP = 100     # px the torso keeps under a front plane (min-filter size: ~half of it is the radius); wide enough that
+                  # the torso stays opaque until the front plane's feathered edge is, or the joint shows through
+
+
+def order_of(planes, pid):
+    return [p["id"] for p in planes].index(pid)
+
+
+def dilate(mask, px):
+    """Grow a mask by ~px/2 (blur + low threshold: a large MaxFilter is far too slow at this size)."""
+    m = blur((mask > .5).astype(np.float32), px / 4) > .02
+    return blur(m.astype(np.float32), FEATHER)
 
 
 def poly_mask(size, poly, blur=0):
@@ -59,9 +71,8 @@ def poly_mask(size, poly, blur=0):
 
 def erode(mask, px):
     """Shrink a soft mask by roughly px (min filter on the thresholded mask, then soften)."""
-    m = Image.fromarray((mask > .5).astype(np.uint8) * 255)
-    m = m.filter(ImageFilter.MinFilter(2 * (px // 2) + 1)).filter(ImageFilter.GaussianBlur(FEATHER))
-    return np.asarray(m, np.float32) / 255
+    m = blur((mask > .5).astype(np.float32), px / 4) > .98      # ~px/2 in (blur + high threshold; MinFilter is slow)
+    return blur(m.astype(np.float32), FEATHER)
 
 
 def opened(a, px):
@@ -143,6 +154,11 @@ def build(slug, out_dir=None, use_full=True):
     planes = PLANES[slug]
     masks = {p["id"]: poly_mask(size, shift(p["poly"]), FEATHER) for p in planes if "poly" in p}
     unders = {p["id"]: poly_mask(size, shift(p["under"]), FEATHER) for p in planes if "under" in p}
+    # a plane behind the torso keeps a band under it (the torso cuts it exactly), so their feathered edges don't
+    # both thin out at the joint and let the background through
+    for p in planes:
+        if "poly" in p and p["id"] not in unders and order_of(planes, p["id"]) < order_of(planes, "torso"):
+            unders[p["id"]] = dilate(masks[p["id"]], UNDER)
     order = [p["id"] for p in planes]
     meta = {"slug": slug, "art": list(art_size), "space": list(size), "offset": [ox, oy], "planes": []}
     for p in planes:

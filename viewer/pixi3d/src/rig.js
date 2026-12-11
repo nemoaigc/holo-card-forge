@@ -40,16 +40,20 @@ export const BONES = [
   ['r_low', 'r_fore', [1041, 261], [1028, 600]],
 ];
 
-// Plane stack, back to front. z: base depth of the plane; relief: depth.png range mapped to z.
+// Plane stack, back to front. Torso, tail, hind leg and front arm are cut from one painting, so they ride the body
+// rigidly (bending them opens seams where the painting hides what is behind); only wings and neck/head deform.
+// join: near `at` the plane's surface follows the torso's (same depth + relief, `off` in front/behind), easing to its
+// own depth over `reach` art px. Without it the planes sit at different depths and slide apart (parallax) at the
+// joint as soon as the dragon turns, which shows as a blurred double edge at neck, shoulder and hips. z: base depth of the plane; relief: depth.png range mapped to z.
 export const PLANES = [
   // wings slope back from the shoulder (root) to z at the tips, so they stay attached seen from the side
   { id: 'wing_far', z: -.34, root: [840, 590], rootZ: .03, reach: 520, relief: .10, bones: ['r_arm', 'r_fore', 'r_up', 'r_up2', 'r_mid', 'r_low'], rough: .55 },
   { id: 'wing_near', z: -.16, root: [497, 644], rootZ: .04, reach: 560, relief: .10, bones: ['l_arm', 'l_fore', 'l_up', 'l_up2', 'l_mid', 'l_low'], rough: .55 },
-  { id: 'tail', z: -.03, relief: .14, bones: ['body', 'tail1', 'tail2', 'tail3', 'leg_b', 'leg_b2'], rough: .4 },
-  { id: 'leg', z: .02, relief: .1, bones: ['body', 'leg_f'], rough: .4 },
-  { id: 'torso', z: .07, relief: .16, bones: ['body', 'chest'], rough: .38 },
-  { id: 'neck', z: .17, relief: .14, bones: ['chest', 'neck1', 'neck2', 'head', 'jaw'], rough: .35 },
-  { id: 'arm', z: .26, relief: .12, bones: ['chest', 'arm1', 'arm2'], rough: .38 },
+  { id: 'tail', z: -.03, relief: .14, join: { at: [470, 880], reach: 300, off: -.012 }, bones: ['body'], rough: .4 },
+  { id: 'leg', z: .02, relief: .1, join: { at: [520, 985], reach: 170, off: -.008 }, bones: ['body'], rough: .4 },
+  { id: 'torso', z: .07, relief: .16, bones: ['body'], rough: .38 },
+  { id: 'neck', z: .17, relief: .14, join: { at: [690, 575], reach: 260, off: .012 }, bones: ['chest', 'neck1', 'neck2', 'head', 'jaw'], rough: .35 },
+  { id: 'arm', z: .26, relief: .12, join: { at: [800, 660], reach: 220, off: .012 }, bones: ['body'], rough: .38 },
 ];
 
 export const CARD_W = 2;
@@ -136,7 +140,7 @@ function segDist(px, py, a, b) {
 }
 
 // Build the grid for one plane. alpha/depth: Uint8 arrays of the crop (w×h), box: crop rect in art px.
-export function buildPlane(plane, box, alpha, depth, depthMean, space, skel) {
+export function buildPlane(plane, box, alpha, depth, depthMean, space, skel, torso = null) {
   const [x0, y0, x1, y1] = box, w = x1 - x0, h = y1 - y0;
   const nx = Math.ceil(w / CELL), ny = Math.ceil(h / CELL);
   // occupied cells (dilated by one), sampled from alpha
@@ -167,7 +171,14 @@ export function buildPlane(plane, box, alpha, depth, depthMean, space, skel) {
   const K = Math.min(3, bones.length);
   const wIdx = new Uint8Array(nv * K), wVal = new Float32Array(nv * K);
   const dAt = (x, y) => depth[Math.min(h - 1, Math.max(0, Math.round(y))) * w + Math.min(w - 1, Math.max(0, Math.round(x)))] / 255;
-  const zAt = (x, y) => planeZ(plane, x0 + x - space.ox, y0 + y - space.oy) + plane.relief * (dAt(x, y) - depthMean);
+  const zAt = (x, y) => {
+    const X = x0 + x - space.ox, Y = y0 + y - space.oy, d = dAt(x, y);
+    const own = planeZ(plane, X, Y) + plane.relief * (d - depthMean);
+    if (!plane.join || !torso) return own;
+    const j = plane.join, t = Math.min(1, Math.hypot(X - j.at[0], Y - j.at[1]) / j.reach), u = t * t * (3 - 2 * t);
+    const tz = torso.z + j.off + torso.relief * (d - torso.mean);
+    return tz + (own - tz) * u;
+  };
   for (let b = 0; b <= ny; b++) for (let a = 0; a <= nx; a++) {
     const v = vid[b * (nx + 1) + a];
     if (v < 0) continue;
@@ -189,6 +200,12 @@ export function buildPlane(plane, box, alpha, depth, depthMean, space, skel) {
     nrm[v * 3] = -dzx * il; nrm[v * 3 + 1] = -dzy * il; nrm[v * 3 + 2] = il;
     // bone weights: inverse distance to the bone segments, top K
     const ws = bones.map((bn, k) => [k, Math.pow(1 / (segDist(X, Y, bn.headPx, bn.tailPx) + 35), 4)]);
+    if (plane.join) {     // at the joint the plane rides its first bone only (the one the torso rides), easing out
+      const j = plane.join, t = Math.min(1, Math.hypot(X - j.at[0], Y - j.at[1]) / j.reach), u = t * t * (3 - 2 * t);
+      const tot = ws.reduce((s, w) => s + w[1], 0);
+      for (const w of ws) w[1] = w[1] / tot * u;
+      ws[0][1] += 1 - u;
+    }
     ws.sort((p, q) => q[1] - p[1]);
     let sum = 0;
     for (let k = 0; k < K; k++) sum += ws[k][1];

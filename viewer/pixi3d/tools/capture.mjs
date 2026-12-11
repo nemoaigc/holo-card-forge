@@ -1,6 +1,7 @@
 // Review renders for viewer/pixi3d (needs `playwright` or `playwright-core` and a Chromium; not used by the page).
 //
-//   node viewer/pixi3d/tools/capture.mjs frames <outdir> [--spine] [--finish secret|common]   9 s @ 10 fps, rotY −20° → +20° → −20°
+//   node viewer/pixi3d/tools/capture.mjs frames <outdir> [--secs 16] [--fps 10] [--dpr 1] [--seed n]   summon → random flight → recall; rotY −20° → +20° → −20°
+//   node viewer/pixi3d/tools/capture.mjs closeups <outdir> [--times a,b,…]                       2× crops tracking neck, shoulder, hip, leg, wing tips
 //   node viewer/pixi3d/tools/capture.mjs side <out.png> [--summon]                             rotY −45°
 //   node viewer/pixi3d/tools/capture.mjs perf [--spine] [--summoned] [--renderer webgl]                                        fps: 2× DPR, then 4× CPU throttle
 //
@@ -31,21 +32,46 @@ async function open(w, h, dpr, extra = '') {
 }
 
 if (mode === 'frames') {
-  const out = args[1];
+  // summoned out of the window, then the random flight scheduler runs (seeded), called back in at the end.
+  // --secs n (default 16)  --fps n (default 10)  --dpr n (default 1; 2 for close-up checks)
+  const out = args[1], secs = Number(opt('secs', 16)), fps = Number(opt('fps', 10)), dpr = Number(opt('dpr', 1));
   mkdirSync(out, { recursive: true });
-  const page = await open(700, 900, 1, '&capture=1&dpr=1');
-  // summon out of the window → flap → roar → tail whip → called back in (click toggles)
-  const plan = flag('legacy') ? [[.3, 'roar'], [3.4, 'poke'], [5.6, 'tail'], [6.9, 'flap']]
-    : [[.4, 'poke'], [2.8, 'flap'], [4.6, 'roar'], [6.3, 'tail'], [7.6, 'poke']];
-  await page.evaluate(() => { cap.auto(false); });
-  for (let f = 0; f < 90; f++) {
-    const t = f / 10;
-    for (const [at, what] of plan) if (Math.abs(at - t) < .05)
+  const page = await open(700, 900, dpr, `&capture=1&dpr=${dpr}`);
+  const n = Math.round(secs * fps), sub = Math.round(60 / fps);
+  const plan = flag('legacy') ? [[.3, 'roar'], [3.4, 'poke'], [5.6, 'tail'], [6.9, 'flap']] : [[.4, 'poke'], [secs - 2.2, 'poke']];
+  await page.evaluate(on => { cap.auto(on); }, !flag('legacy'));
+  for (let f = 0; f < n; f++) {
+    const t = f / fps;
+    for (const [at, what] of plan) if (Math.abs(at - t) < .5 / fps)
       await page.evaluate(w => w === 'poke' ? cap.poke() : cap.trigger(w, 1), what);
-    await page.evaluate(t => { cap.setRot(0, -20 * Math.cos(2 * Math.PI * t / 9)); cap.step(1 / 60, 6); }, t);
+    await page.evaluate(([t, secs, sub]) => { cap.setRot(0, -20 * Math.cos(2 * Math.PI * t / secs)); cap.step(1 / 60, sub); }, [t, secs, sub]);
     await page.screenshot({ path: path.join(out, `f${String(f).padStart(3, '0')}.png`) });
   }
   console.log(await page.evaluate(() => JSON.stringify(cap.motion.log)), await page.evaluate(() => document.body.dataset.spine || ''));
+} else if (mode === 'closeups') {
+  // same seeded run as `frames`, 2× DPR; at each sample time, crops follow joints and wing tips (one row per time)
+  const out = args[1], secs = Number(opt('secs', 20));
+  mkdirSync(out, { recursive: true });
+  const page = await open(700, 900, 2, '&capture=1&dpr=2');
+  const spots = [['neck', 'neck1', 690, 575], ['shoulder', 'body', 800, 690], ['hip_tail', 'body', 430, 900],
+    ['hind_leg', 'body', 520, 1060], ['wingtip_far', 'r_up2', 1560, 80], ['wingtip_near', 'l_up2', -380, -340]];
+  const times = (opt('times', '') || '0.6,0.75,0.9,1.2,2,3.5,5,6.5,8,9.5,11,12.5,14,15.5,17,18.6,19.4').split(',').map(Number);
+  await page.evaluate(() => cap.auto(true));
+  let t = 0, i = 0;
+  const plan = [[.4, false], [secs - 2.2, false]];
+  for (const T of times) {
+    while (t < T - 1e-6) {
+      for (const p of plan) if (!p[1] && t >= p[0]) { p[1] = true; await page.evaluate(() => cap.poke()); }
+      await page.evaluate(([t, secs]) => { cap.setRot(0, -20 * Math.cos(2 * Math.PI * t / secs)); cap.step(1 / 60, 1); }, [t, secs]);
+      t += 1 / 60;
+    }
+    for (const [name, bone, X, Y] of spots) {
+      const [x, y] = await page.evaluate(([b, X, Y]) => cap.screen(b, X, Y), [bone, X, Y]);
+      const R = 70, cx = Math.max(R, Math.min(700 - R, x)), cy = Math.max(R, Math.min(900 - R, y));
+      await page.screenshot({ path: path.join(out, `${String(i).padStart(2, '0')}_${T.toFixed(2)}_${name}.png`), clip: { x: cx - R, y: cy - R, width: 2 * R, height: 2 * R } });
+    }
+    i++;
+  }
 } else if (mode === 'side') {
   const page = await open(700, 900, 1, '&capture=1&dpr=1');
   await page.evaluate(out => { cap.auto(false); cap.setRot(0, -45); if (out) cap.poke(); cap.step(1 / 60, out ? 170 : 60); }, flag('summon'));

@@ -1,23 +1,27 @@
-// Weighted, random behaviour for the multi-plane dragon.
+// Behaviour for the multi-plane dragon: whole-body 3D flight + wingbeats + a small head/neck.
 //
-// Nothing is a sine wave on a bone. Actions are short keyframed *targets* (anticipation → strike → hold →
-// recover); every bone channel then chases its target through its own damped spring, so motion gets weight
-// (heavy root, quick head), overshoot and settle for free. Chains add follow-through: a child's target is
-// pushed against its parent's angular velocity, so tail tips and wing fingers trail and whip.
-// The scheduler picks the next action, gap, intensity and speed at random, never the same action twice in a row.
+// The body, tail, hind leg and front arm are one rigid piece (they are cut from a single painting, so bending them
+// opens seams). Life comes from the body moving in 3D instead: a flight controller chases random waypoints through
+// a second-order spring, and the dragon's attitude is derived from its own velocity and acceleration — it pitches
+// up when climbing, banks into turns, glides with raised wings when it dives, turns a little toward the viewer.
+// Behaviours (hover, circle, dive, swoop, drift, approach) pick their waypoints, timing and intensity at random and
+// blend through the same spring, so nothing repeats and nothing pops. Wings run on one continuous oscillator whose
+// rate and amplitude follow the flight state; the head looks around on its own clock.
 
 const CH = ['rx', 'ry', 'rz', 'tx', 'ty', 'tz'];
+const DEG = Math.PI / 180;
 
 // spring frequency (Hz) and damping ratio per bone; drag: follow-through gain on the parent's angular velocity
 const SPRING = {
-  root: [1.6, .62], body: [2.4, .55], chest: [3.0, .5],
-  neck1: [2.6, .42], neck2: [3.2, .4], head: [4.2, .38], jaw: [7, .45],
-  arm1: [3.4, .42], arm2: [4.2, .36],
-  tail1: [2.2, .34], tail2: [2.0, .28, .22], tail3: [1.8, .24, .3],
-  leg_b: [2.6, .4], leg_b2: [2.6, .32, .15], leg_f: [3, .4],
-  l_arm: [2.6, .5], l_fore: [3, .45, .06], l_up: [2.8, .34, .09], l_up2: [2.6, .3, .11], l_mid: [2.6, .32, .1], l_low: [2.4, .3, .12],
-  r_arm: [2.6, .5], r_fore: [3, .45, .06], r_up: [2.8, .34, .09], r_up2: [2.6, .3, .11], r_mid: [2.6, .32, .1], r_low: [2.4, .3, .12],
+  neck1: [2.2, .7], neck2: [2.6, .6], head: [3.2, .55], jaw: [6, .6],
+  l_arm: [3.2, .55], l_fore: [3.4, .5, .04], l_up: [3.2, .45, .05], l_up2: [3, .42, .06], l_mid: [3, .45, .05], l_low: [3, .45, .06],
+  r_arm: [3.2, .55], r_fore: [3.4, .5, .04], r_up: [3.2, .45, .05], r_up2: [3, .42, .06], r_mid: [3, .45, .05], r_low: [3, .45, .06],
 };
+
+// attitude limits (rad). Yaw stays small so the wings never turn edge-on.
+const LIM = { yaw: 15 * DEG, pitch: 16 * DEG, bank: 18 * DEG };
+// hover position in front of the card (world units; card width = 2)
+const HOME = [0, .16, .95];
 
 export function rng(seed) {
   let a = seed >>> 0;
@@ -37,209 +41,181 @@ function noise1(seed) {
   return x => at(x) * .6 + at(x * 2.1 + 17) * .28 + at(x * 4.3 + 41) * .12;
 }
 
-const EASE = {
-  lin: t => t,
-  in: t => t * t * t,                                  // slow start (anticipation / wind-up)
-  out: t => 1 - Math.pow(1 - t, 3),                    // explosive start, soft landing (strike)
-  io: t => t < .5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2,
+const clamp = (x, a) => Math.max(-a, Math.min(a, x));
+const lerp = (a, b, k) => a + (b - a) * k;
+const smooth = t => { t = Math.max(0, Math.min(1, t)); return t * t * (3 - 2 * t); };
+
+// ---- behaviours: build(r, A, home) → { legs: [{ to: [x,y,z], dur, hz, flap, glide, face }], overlay?, glow?, shake? }
+// hz: spring rate of the flight controller on this leg; flap: wingbeat effort 0..1.5; glide: 0..1 (wings held up);
+// face: 0..1 turn toward the viewer. Positions are offsets from HOME.
+const BEHAVIOURS = {
+  hover(r, A) {
+    const p = [(r() * 2 - 1) * .08, (r() * 2 - 1) * .05, (r() * 2 - 1) * .08];
+    return { legs: [{ to: p, dur: 1.8 + r() * 2.2, hz: .5, flap: .8 + r() * .2, face: r() * .6 }] };
+  },
+  circle(r, A) {
+    const n = 3 + Math.floor(r() * 3), dir = r() < .5 ? 1 : -1, rx = (.22 + r() * .12) * A, rz = (.22 + r() * .14) * A;
+    const a0 = r() * Math.PI * 2, legs = [];
+    for (let i = 1; i <= n; i++) {
+      const a = a0 + dir * i * (Math.PI * 2 / (n + .5));
+      legs.push({ to: [Math.cos(a) * rx, Math.sin(a * 2) * .05 * A, Math.sin(a) * rz], dur: .9 + r() * .5, hz: .75, flap: .9 + r() * .3, face: .2 });
+    }
+    legs.push({ to: [0, 0, 0], dur: 1.2, hz: .6, flap: .8, face: .4 });
+    return { legs };
+  },
+  dive(r, A) {
+    const s = r() < .5 ? -1 : 1;
+    return { legs: [
+      { to: [s * .06, .16 * A, -.12], dur: .9 + r() * .3, hz: .8, flap: 1.35 },            // climb hard
+      { to: [s * .14, -.3 * A, .35 * A], dur: .8 + r() * .2, hz: 1.1, flap: .15, glide: 1 }, // fold up and drop at the viewer
+      { to: [-s * .05, .05, .12], dur: 1.1, hz: .8, flap: 1.3 },                           // pull out with big beats
+    ], glow: [[1.7, .5], [2.4, 0]] };
+  },
+  swoop(r, A) {
+    const s = r() < .5 ? -1 : 1;
+    return { legs: [
+      { to: [s * .3 * A, -.06, .1], dur: 1 + r() * .4, hz: .7, flap: .9, glide: .4 },
+      { to: [-s * .25 * A, .06, .3 * A], dur: 1.2 + r() * .4, hz: .7, flap: 1.1, face: .5 },
+      { to: [0, 0, 0], dur: 1.2, hz: .6, flap: .9 },
+    ] };
+  },
+  drift(r, A) {
+    const s = r() < .5 ? -1 : 1;
+    return { legs: [
+      { to: [s * .22 * A, .04, -.05], dur: 1.6 + r() * .8, hz: .45, flap: .25, glide: .8 },
+      { to: [s * .1, -.02, .05], dur: 1.2, hz: .5, flap: 1 },
+    ] };
+  },
+  approach(r, A) {
+    return { legs: [
+      { to: [-.04, .02, .42 * A], dur: 1.1, hz: .7, flap: 1.1, face: 1 },
+      { to: [-.04, .04, .46 * A], dur: 1.6 + r() * .8, hz: .6, flap: .85, face: 1, roar: true },
+      { to: [0, 0, .05], dur: 1.2, hz: .55, flap: .9, face: .3 },
+    ] };
+  },
+};
+const WEIGHTS = { hover: 2, circle: 3, dive: 2, swoop: 2.5, drift: 1.5, approach: 1.5 };
+
+// overlays: head / neck only, small, never the body
+const OVERLAYS = {
+  roar(r, A) {
+    const s = .35 + r() * .15, h = s + .16, e = h + .6 + r() * .5, d = e + .8;
+    return { dur: d, keys: {
+      'neck1.rx': [[0, 0], [s, -.03 * A], [h, .05 * A], [e, .04 * A], [d, 0]],
+      'neck2.rx': [[0, 0], [s, -.03 * A], [h, .05 * A], [e, .04 * A], [d, 0]],
+      'head.rz': [[0, 0], [s, -.04 * A], [h, .08 * A], [e, .06 * A], [d, 0]],
+      'head.rx': [[0, 0], [h, .05 * A], [e, .04 * A], [d, 0]],
+    }, glow: [[0, 0], [s, .2], [h, 1], [e, .8], [d, 0]], tremor: [h, e, .012 * A], shake: [[h, .45 * A]] };
+  },
+  look(r, A) {
+    const yaw = (r() * 2 - 1) * .2 * A, pitch = (r() * 2 - 1) * .08 * A, m = .25 + r() * .15, hold = .8 + r() * 1.4;
+    return { dur: m + hold + .7, keys: {
+      'neck2.ry': [[0, 0], [m, yaw * .35], [m + hold, yaw * .3], [m + hold + .7, 0]],
+      'head.ry': [[0, 0], [m, yaw], [m + hold, yaw * .9], [m + hold + .7, 0]],
+      'head.rx': [[0, 0], [m, pitch], [m + hold, pitch], [m + hold + .7, 0]],
+    } };
+  },
 };
 
-// keys: [[time, value, ease]] — ease applies to the segment ending at that key
 function track(keys, t) {
   if (t <= keys[0][0]) return keys[0][1];
   for (let i = 1; i < keys.length; i++) {
-    const [t1, v1, e = 'io'] = keys[i];
-    if (t <= t1) {
-      const [t0, v0] = keys[i - 1];
-      return v0 + (v1 - v0) * EASE[e]((t - t0) / (t1 - t0 || 1));
-    }
+    const [t1, v1] = keys[i];
+    if (t <= t1) { const [t0, v0] = keys[i - 1]; return v0 + (v1 - v0) * smooth((t - t0) / (t1 - t0 || 1)); }
   }
   return keys[keys.length - 1][1];
 }
-
-// ---- actions: build(r, A) → { dur, keys: { 'bone.ch': keys }, glow?: keys, shake?: [t, strength][], impulses?: [t, 'bone.ch', v][] }
-// left wing raise = -rz, right wing raise = +rz; wings forward (toward viewer) = l: +ry, r: -ry
-const ACTIONS = {
-  roar(r, A) {
-    const s = .4 + r() * .15, h = s + .18, e = h + .7 + r() * .5, d = e + .9;
-    return { dur: d, keys: {
-      'neck1.rx': [[0, 0], [s, -.1 * A, 'in'], [h, .16 * A, 'out'], [e, .12 * A], [d, 0, 'io']],
-      'neck1.tz': [[0, 0], [s, -.06 * A, 'in'], [h, .24 * A, 'out'], [e, .18 * A], [d, 0, 'io']],
-      'neck1.rz': [[0, 0], [s, -.08 * A, 'in'], [h, .1 * A, 'out'], [e, .08 * A], [d, 0, 'io']],
-      'neck2.rx': [[0, 0], [s, -.06 * A, 'in'], [h, .1 * A, 'out'], [e, .08 * A], [d, 0]],
-      'head.rx': [[0, 0], [s, -.08 * A, 'in'], [h, .1 * A, 'out'], [e, .06 * A], [d, 0]],
-      'head.tz': [[0, 0], [h, .08 * A, 'out'], [e, .06 * A], [d, 0]],
-      'head.rz': [[0, 0], [s, -.06 * A, 'in'], [h, .12 * A, 'out'], [e, .1 * A], [d, 0]],
-      'jaw.rz': [[0, 0], [s, .03, 'in'], [h, -.2 * A, 'out'], [e, -.16 * A], [d, 0]],
-      'chest.rx': [[0, 0], [s, -.06 * A, 'in'], [h, .1 * A, 'out'], [e, .06 * A], [d, 0]],
-      'root.tz': [[0, 0], [s, -.04 * A, 'in'], [h, .1 * A, 'out'], [e, .07 * A], [d, 0]],
-      'arm1.rz': [[0, 0], [s, .1 * A, 'in'], [h, -.18 * A, 'out'], [e, -.12 * A], [d, 0]],
-      'arm1.rx': [[0, 0], [h, .25 * A, 'out'], [e, .2 * A], [d, 0]],
-      'l_arm.rz': [[0, 0], [s, -.12 * A, 'in'], [h, .1 * A, 'out'], [d, 0]],
-      'r_arm.rz': [[0, 0], [s, .12 * A, 'in'], [h, -.1 * A, 'out'], [d, 0]],
-      'l_arm.ry': [[0, 0], [h, .25 * A, 'out'], [e, .2 * A], [d, 0]],
-      'r_arm.ry': [[0, 0], [h, -.25 * A, 'out'], [e, -.2 * A], [d, 0]],
-    }, glow: [[0, 0], [s, .2], [h, 1, 'out'], [e, .8], [d, 0]], tremor: [h, e, .025 * A], shake: [[h, .5 * A]] };
-  },
-  flap(r, A) {
-    const n = 2 + Math.floor(r() * 3), T = .62 + r() * .25, keys = {}, imp = [];
-    const L = (k, v) => (keys[k] ||= [[0, 0]]).push(v);
-    for (let i = 0; i < n; i++) {
-      const t0 = .1 + i * T, up = t0 + T * .55, dn = t0 + T;
-      const a = A * (1 - i * .08);
-      L('l_arm.rz', [up, -.4 * a, 'io']); L('l_arm.rz', [dn, .3 * a, 'out']);
-      L('r_arm.rz', [up, .4 * a, 'io']); L('r_arm.rz', [dn, -.3 * a, 'out']);
-      L('l_fore.rz', [up, -.14 * a, 'io']); L('l_fore.rz', [dn, .16 * a, 'out']);
-      L('r_fore.rz', [up, .14 * a, 'io']); L('r_fore.rz', [dn, -.16 * a, 'out']);
-      L('l_arm.ry', [up, -.25 * a, 'io']); L('l_arm.ry', [dn, .4 * a, 'out']);
-      L('r_arm.ry', [up, .25 * a, 'io']); L('r_arm.ry', [dn, -.4 * a, 'out']);
-      L('root.ty', [up, -.03 * a, 'io']); L('root.ty', [dn + .08, .05 * a, 'out']);
-      L('chest.rx', [up, -.05 * a]); L('chest.rx', [dn, .06 * a, 'out']);
-      imp.push([up + T * .2, 'root.ty', .25 * a]);
-    }
-    const end = .1 + n * T;
-    for (const k of Object.keys(keys)) keys[k].push([end + .7, 0, 'io']);
-    return { dur: end + .8, keys, impulses: imp };
-  },
-  lunge(r, A) {
-    const s = .32 + r() * .1, h = s + .2, e = h + .5 + r() * .5, d = e + 1.1;
-    return { dur: d, keys: {
-      'root.tz': [[0, 0], [s, -.1 * A, 'in'], [h, .62 * A, 'out'], [e, .52 * A], [d, 0, 'io']],
-      'root.ty': [[0, 0], [s, -.05 * A, 'in'], [h, .06 * A, 'out'], [e, .04 * A], [d, 0]],
-      'root.rx': [[0, 0], [s, -.08 * A, 'in'], [h, .12 * A, 'out'], [e, .08 * A], [d, 0]],
-      'neck1.rx': [[0, 0], [s, -.15 * A, 'in'], [h, .16 * A, 'out'], [e, .12 * A], [d, 0]],
-      'neck1.tz': [[0, 0], [s, -.06 * A, 'in'], [h, .14 * A, 'out'], [e, .1 * A], [d, 0]],
-      'head.rx': [[0, 0], [s, -.06 * A, 'in'], [h, .1 * A, 'out'], [e, .08 * A], [d, 0]],
-      'jaw.rz': [[0, 0], [h, -.22 * A, 'out'], [e, -.12 * A], [d, 0]],
-      'arm1.rx': [[0, 0], [s, -.2 * A, 'in'], [h, .55 * A, 'out'], [e, .45 * A], [d, 0]],
-      'arm2.rx': [[0, 0], [h, .35 * A, 'out'], [e, .25 * A], [d, 0]],
-      'arm1.rz': [[0, 0], [s, .15 * A, 'in'], [h, -.2 * A, 'out'], [d, 0]],
-      'l_arm.ry': [[0, 0], [s, -.4 * A, 'in'], [h, .55 * A, 'out'], [e, .4 * A], [d, 0]],
-      'r_arm.ry': [[0, 0], [s, .4 * A, 'in'], [h, -.55 * A, 'out'], [e, -.4 * A], [d, 0]],
-      'l_arm.rz': [[0, 0], [s, -.2 * A, 'in'], [h, .15 * A, 'out'], [d, 0]],
-      'r_arm.rz': [[0, 0], [s, .2 * A, 'in'], [h, -.15 * A, 'out'], [d, 0]],
-      'tail1.ry': [[0, 0], [h, -.3 * A, 'out'], [d, 0]],
-    }, glow: [[0, 0], [h, .8, 'out'], [e, .5], [d, 0]], shake: [[h, .8 * A]] };
-  },
-  // out of the window: crouch, one big downstroke to take off, two more beats while gliding forward
-  summon(r, A) {
-    const c = .35, t1 = c + .28, keys = {};
-    const L = (k, ...v) => (keys[k] ||= [[0, 0]]).push(...v);
-    L('root.ty', [c, -.05, 'in'], [t1, .08, 'out'], [t1 + .6, .02], [2.2, 0]);
-    L('root.rx', [c, -.12, 'in'], [t1, .1, 'out'], [2.2, 0]);
-    L('neck1.rx', [c, -.12, 'in'], [t1 + .1, .15, 'out'], [2.2, 0]);
-    for (const [arm, fore, sg] of [['l_arm', 'l_fore', -1], ['r_arm', 'r_fore', 1]]) {
-      L(`${arm}.rz`, [c, .4 * sg, 'in'], [t1, -.35 * sg, 'out'], [t1 + .35, .3 * sg], [t1 + .6, -.25 * sg, 'out'], [t1 + .95, .2 * sg], [t1 + 1.2, -.12 * sg, 'out'], [2.2, 0]);
-      L(`${fore}.rz`, [c, .15 * sg, 'in'], [t1, -.15 * sg, 'out'], [t1 + .35, .1 * sg], [t1 + .6, -.1 * sg, 'out'], [2.2, 0]);
-      L(`${arm}.ry`, [c, .3 * sg, 'in'], [t1, -.45 * sg, 'out'], [t1 + .35, .15 * sg], [t1 + .6, -.3 * sg, 'out'], [t1 + .95, .05 * sg], [2.2, 0]);
-    }
-    return { dur: 2.3, keys, glow: [[0, 0], [t1, .7, 'out'], [2.2, 0]], shake: [[t1, .5]], impulses: [[t1, 'root.tz', 1.2]] };
-  },
-  recall(r, A) {
-    const keys = {};
-    const L = (k, ...v) => (keys[k] ||= [[0, 0]]).push(...v);
-    for (const [arm, fore, sg] of [['l_arm', 'l_fore', -1], ['r_arm', 'r_fore', 1]]) {
-      L(`${arm}.rz`, [.3, .45 * sg, 'out'], [.9, .3 * sg], [1.5, 0, 'io']);       // wings fold up while it flies back
-      L(`${arm}.ry`, [.3, .5 * sg, 'out'], [.9, .3 * sg], [1.5, 0, 'io']);
-      L(`${fore}.rz`, [.3, .4 * sg, 'out'], [1.5, 0, 'io']);
-    }
-    L('root.rx', [.3, .1, 'out'], [1.5, 0]);
-    return { dur: 1.6, keys };
-  },
-  tail(r, A) {
-    const w = .3 + r() * .15, s = w + .16, d = s + 1.4, dir = r() < .5 ? 1 : -1;
-    return { dur: d, keys: {
-      'tail1.rz': [[0, 0], [w, .22 * A * dir, 'in'], [s, -.4 * A * dir, 'out'], [s + .5, -.1 * A * dir], [d, 0]],
-      'tail1.ry': [[0, 0], [w, -.2 * A, 'in'], [s, .5 * A, 'out'], [d, 0]],
-      'tail2.rz': [[0, 0], [s, -.2 * A * dir, 'out'], [d, 0]],
-      'body.rz': [[0, 0], [w, -.03 * A * dir, 'in'], [s, .05 * A * dir, 'out'], [d, 0]],
-      'leg_b.rz': [[0, 0], [s, .15 * A, 'out'], [d, 0]],
-    } };
-  },
-  look(r, A) {
-    const yaw = (r() * 2 - 1) * .35 * A, pitch = (r() * 2 - 1) * .18 * A, m = .18 + r() * .1, hold = .8 + r() * 1.4;
-    return { dur: m + hold + .6, overlay: true, keys: {
-      'neck2.ry': [[0, 0], [m, yaw * .5, 'out'], [m + hold, yaw * .45], [m + hold + .6, 0]],
-      'head.ry': [[0, 0], [m, yaw, 'out'], [m + hold, yaw * .9], [m + hold + .6, 0]],
-      'head.rx': [[0, 0], [m, pitch, 'out'], [m + hold, pitch], [m + hold + .6, 0]],
-      'head.rz': [[0, 0], [m, -yaw * .2, 'out'], [m + hold + .6, 0]],
-    } };
-  },
-  claw(r, A) {
-    const u = .3 + r() * .1, s = u + .12, d = s + 1;
-    return { dur: d, keys: {
-      'arm1.rz': [[0, 0], [u, .35 * A, 'in'], [s, -.4 * A, 'out'], [d, 0]],
-      'arm1.rx': [[0, 0], [u, -.1 * A, 'in'], [s, .45 * A, 'out'], [s + .3, .3 * A], [d, 0]],
-      'arm2.rz': [[0, 0], [u, .2 * A, 'in'], [s, -.3 * A, 'out'], [d, 0]],
-      'chest.rz': [[0, 0], [u, .03 * A], [s, -.05 * A, 'out'], [d, 0]],
-      'neck1.rx': [[0, 0], [s, .12 * A, 'out'], [d, 0]],
-    }, shake: [[s, .25 * A]] };
-  },
-};
-const WEIGHTS = { roar: 2, flap: 3.5, tail: 2, look: 2.5, claw: 1.5, lunge: 1 };
 
 export class Motion {
   constructor(skel, seed = 1, opts = {}) {
     this.skel = skel;
     this.r = rng(seed);
     this.t = 0;
-    this.active = [];
-    this.last = null;
-    this.next = .6 + this.r() * 1.2;
-    this.nextLook = 2 + this.r() * 3;
     this.glow = 0;
+    this.flash = 0;                  // summon light burst, 0..1 (read by main.js)
     this.shake = { x: 0, y: 0, vx: 0, vy: 0 };
     this.pointer = null;
-    this.external = null;           // optional driver (Spine) for in-plane channels
+    this.external = null;            // optional driver (Spine) for in-plane channels
     this.noise = CH.map((_, i) => noise1(seed * 7 + i));
     this.s = {};
     for (const b of skel.bones) {
-      const [f, z, drag = 0] = SPRING[b.id] || [3, .5];
+      const [f, z, drag = 0] = SPRING[b.id] || [3, .6];
       this.s[b.id] = { w: 2 * Math.PI * f, z, drag, x: new Float32Array(6), v: new Float32Array(6), tgt: new Float32Array(6) };
     }
     this.log = [];
     this.auto = opts.auto ?? true;
-    this.mode = 'in';               // 'in': resting in the art window, as printed; 'out': summoned in front of the card
+    this.mode = 'in';                // 'in': resting in the art window, as printed; 'out': summoned in front of the card
+    // flight state (root): position, velocity, acceleration; waypoint and its spring rate
+    this.P = [0, 0, 0]; this.V = [0, 0, 0]; this.A = [0, 0, 0]; this.W = [0, 0, 0]; this.hz = .6;
+    this.att = [0, 0, 0];            // smoothed pitch (rz), yaw (ry), bank (rx)
+    this.flapAmp = 0; this.flapHz = 1.3; this.phase = 0; this.glide = 0; this.face = 0;
+    this.leg = null; this.plan = null; this.last = null;
+    this.overlays = [];
+    this.nextLook = 2 + this.r() * 3; this.nextRoar = 6 + this.r() * 6;
+    this.want = { flap: .2, glide: 0, face: 0 };
   }
 
-  trigger(name, A = .8 + this.r() * .45, speed = .85 + this.r() * .3) {
-    const a = ACTIONS[name](this.r, A);
-    this.active.push({ name, a, t0: this.t, speed });
-    if (!a.overlay) this.last = name;
+  // compatibility: trigger a behaviour or an overlay by name
+  trigger(name, A = .8 + this.r() * .4, speed = 1) {
+    if (OVERLAYS[name]) {
+      const a = OVERLAYS[name](this.r, A);
+      this.overlays.push({ name, a, t0: this.t, speed });
+      for (const [t, s] of a.shake || []) (a.shakeAt ||= []).push([t, s]);
+      this.log.push([+this.t.toFixed(2), name, +A.toFixed(2)]);
+      return a;
+    }
+    if (name === 'summon' || name === 'recall') return this.toggle();
+    const b = BEHAVIOURS[name](this.r, A);
+    this.plan = { name, legs: b.legs, i: -1, t0: this.t, glow: b.glow };
+    this.last = name;
+    this.nextLeg();
     this.log.push([+this.t.toFixed(2), name, +A.toFixed(2)]);
-    for (const [t, strength] of a.shake || []) a.shakeAt = (a.shakeAt || []).concat([[t, strength]]);
-    return a;
+    return b;
   }
 
-  busy() { return this.active.some(x => !x.a.overlay); }
-
-  schedule() {
-    if (!this.auto || this.mode !== 'out') return;
-    if (this.t >= this.next && !this.busy()) {
-      const names = Object.keys(WEIGHTS).filter(n => n !== this.last && n !== 'look');
-      let sum = names.reduce((s, n) => s + WEIGHTS[n], 0), pick = this.r() * sum, name = names[0];
-      for (const n of names) { pick -= WEIGHTS[n]; if (pick <= 0) { name = n; break; } }
-      const a = this.trigger(name);
-      this.next = this.t + a.dur / .9 + .6 + this.r() * 2.6;
-    }
-    if (this.t >= this.nextLook) {
-      if (!this.active.some(x => x.name === 'look')) this.trigger('look');
-      this.nextLook = this.t + 2.5 + this.r() * 4;
-    }
+  nextLeg() {
+    const p = this.plan;
+    p.i++;
+    if (p.i >= p.legs.length) { this.plan = null; return; }
+    const L = this.leg = p.legs[p.i];
+    L.t0 = this.t;
+    const base = this.mode === 'out' ? HOME : [0, 0, 0];
+    this.W = L.to.map((v, k) => base[k] + v);
+    this.hz = L.hz;
+    this.want = { flap: L.flap ?? .8, glide: L.glide ?? 0, face: L.face ?? 0 };
+    if (L.roar) this.trigger('roar', 1);
   }
 
-  poke() { this.toggle(); }         // click: summon out of the window / call back in
+  pick() {
+    const names = Object.keys(WEIGHTS).filter(n => n !== this.last);
+    let pick = this.r() * names.reduce((s, n) => s + WEIGHTS[n], 0), name = names[0];
+    for (const n of names) { pick -= WEIGHTS[n]; if (pick <= 0) { name = n; break; } }
+    this.trigger(name);
+  }
+
+  poke() { this.toggle(); }          // click: summon out of the window / call back in
 
   toggle() {
-    this.active = [];
+    this.overlays = [];
     if (this.mode === 'in') {
       this.mode = 'out';
-      this.trigger('summon', 1, 1);
-      this.next = this.t + 2.8 + this.r() * 1.2;
+      // crouch with the wings cocked up, one big downstroke out of the window, then settle into a hover
+      this.plan = { name: 'summon', i: -1, legs: [
+        { to: [0, -.2, -.9], dur: .35, hz: 1.4, flap: 0, glide: 1 },
+        { to: [0, .1, 0], dur: 1.1, hz: .9, flap: 1.5 },
+        { to: [0, 0, 0], dur: 1.2, hz: .6, flap: .9, face: .5 },
+      ] };
+      this.phase = Math.PI / 2;       // wings at the top of the stroke when the leap starts
+      this.nextLeg();
+      this.summonAt = this.t;
       this.nextLook = this.t + 3 + this.r() * 2;
+      this.nextRoar = this.t + 5 + this.r() * 5;
+      this.log.push([+this.t.toFixed(2), 'summon', 1]);
     } else {
       this.mode = 'in';
-      this.trigger('recall', 1, 1);
+      this.plan = { name: 'recall', i: -1, legs: [{ to: [0, 0, 0], dur: 1.6, hz: .9, flap: .3, glide: .3 }] };
+      this.nextLeg();
+      this.log.push([+this.t.toFixed(2), 'recall', 1]);
     }
   }
 
@@ -251,70 +227,96 @@ export class Motion {
 
   tick(dt) {
     this.t += dt;
-    this.schedule();
-    const t = this.t, S = this.s, n = this.noise;
-    // idle targets: hover bob, breathing, a slow drifting gaze; amplitudes wander too
-    for (const id in S) S[id].tgt.fill(0);
-    const out = this.mode === 'out';
-    this.k = (this.k ?? 0) + ((out ? 1 : 0) - (this.k ?? 0)) * Math.min(1, dt * 1.5);    // idle amplitude: calm in the card
-    const K = .2 + .8 * this.k;
-    if (out) {                      // hovering in front of the card, a little higher, chest toward the viewer
-      S.root.tgt[5] += .95; S.root.tgt[4] += .16; S.root.tgt[0] += .06;
-      S.l_arm.tgt[1] += .12; S.r_arm.tgt[1] -= .12;
+    const t = this.t, S = this.s, n = this.noise, out = this.mode === 'out';
+    // ---- schedule: legs, behaviours, head overlays
+    if (this.plan && this.leg && t - this.leg.t0 >= this.leg.dur) this.nextLeg();
+    if (!this.plan && out && this.auto) this.pick();
+    if (out && t >= this.nextLook) { if (!this.overlays.some(o => o.name === 'look')) this.trigger('look'); this.nextLook = t + 2.2 + this.r() * 3.5; }
+    if (out && this.auto && t >= this.nextRoar) { if (!this.overlays.some(o => o.name === 'roar')) this.trigger('roar'); this.nextRoar = t + 7 + this.r() * 8; }
+    if (!out && !this.plan) { this.W = [0, 0, 0]; this.want = { flap: 0, glide: 0, face: 0 }; this.hz = .9; }
+
+    // ---- flight controller: critically damped spring toward the waypoint + wandering hover offset
+    const k = this.k = lerp(this.k ?? 0, out ? 1 : 0, Math.min(1, dt * 1.5));
+    const wob = [n[0](t * .23) * .05, n[4](t * .31 + 3) * .035, n[2](t * .19 + 7) * .06].map(v => v * k);
+    const w = 2 * Math.PI * this.hz;
+    for (let i = 0; i < 3; i++) {
+      const a = w * w * (this.W[i] + wob[i] - this.P[i]) - 2 * .9 * w * this.V[i];
+      this.A[i] = lerp(this.A[i], a, Math.min(1, dt * 12));
+      this.V[i] += a * dt; this.P[i] += this.V[i] * dt;
     }
-    const bob = n[4](t * .35 + 3);
-    S.root.tgt[4] += K * (.025 * Math.sin(t * 2.3 + bob * 2) + .012 * bob);
-    S.root.tgt[0] += K * .03 * n[0](t * .2); S.root.tgt[1] += K * .06 * n[1](t * .17);
-    S.chest.tgt[0] += .02 * Math.sin(t * 1.9);
-    S.neck1.tgt[0] += K * .05 * n[2](t * .3 + 5); S.neck2.tgt[1] += K * .08 * n[3](t * .25 + 9);
-    S.head.tgt[0] += K * .05 * n[5](t * .4 + 1); S.head.tgt[2] += K * .04 * n[2](t * .33 + 20);
-    const hover = Math.sin(t * 2.3 + bob * 2);       // hovering = slow wingbeats in step with the bob
-    S.l_arm.tgt[2] += -.16 * K * hover; S.r_arm.tgt[2] += .16 * K * hover;
-    S.l_arm.tgt[1] += .2 * K * hover; S.r_arm.tgt[1] += -.2 * K * hover;
-    S.l_fore.tgt[2] += -.08 * K * hover; S.r_fore.tgt[2] += .08 * K * hover;
-    S.tail1.tgt[2] += K * .08 * n[1](t * .3 + 11); S.tail1.tgt[1] += K * .14 * n[3](t * .23 + 2);
-    if (this.pointer && out) { S.head.tgt[1] += this.pointer[0] * .25; S.neck2.tgt[0] += -this.pointer[1] * .12; }
-    // actions
+
+    // ---- wings: one oscillator; effort sets rate and amplitude, glide holds them up with small beats
+    const want = this.want;
+    this.glide = lerp(this.glide, want.glide, Math.min(1, dt * 3));
+    const effort = out || this.plan ? want.flap : 0;
+    this.flapAmp = lerp(this.flapAmp, effort * (1 - .7 * this.glide) + (out ? .12 : .04), Math.min(1, dt * 3));
+    this.flapHz = lerp(this.flapHz, 1.05 + .45 * Math.min(1.4, effort), Math.min(1, dt * 2));
+    this.phase += 2 * Math.PI * this.flapHz * dt;
+    const ph = this.phase + .35 * Math.sin(this.phase);          // quick downstroke, slower recovery
+    // wings stay in the printed pose until the body has cleared the card plane: a tip swung forward while the body is
+    // still in the window would poke through the frame
+    const free = this.free = smooth((this.P[2] - .08) / .3);
+    const up = Math.sin(ph), amp = this.flapAmp * free, raise = .18 * this.glide * free;
+    for (const [arm, fore, up1, up2, mid, low, sg] of [['l_arm', 'l_fore', 'l_up', 'l_up2', 'l_mid', 'l_low', -1], ['r_arm', 'r_fore', 'r_up', 'r_up2', 'r_mid', 'r_low', 1]]) {
+      // in-plane stroke (rz) carries the motion; sweep toward the viewer (ry) stays small so the membrane stays wide
+      S[arm].tgt[2] += sg * (.36 * amp * up + raise);
+      S[arm].tgt[1] += -sg * (.12 * amp * Math.cos(ph) + .06 * k * free);
+      S[fore].tgt[2] += sg * (.12 * amp * Math.sin(ph - .5) + .3 * raise);
+      S[up1].tgt[2] += sg * .05 * amp * Math.sin(ph - .9);
+      S[mid].tgt[2] += sg * .04 * amp * Math.sin(ph - 1);
+      S[low].tgt[2] += sg * .04 * amp * Math.sin(ph - 1.1);
+    }
+
+    // ---- attitude from the flight: pitch up when climbing, bank into turns, face the viewer when asked
+    this.face = lerp(this.face, out ? want.face : 0, Math.min(1, dt * 1.5));
+    const pitch = clamp(.55 * this.V[1] - .12 * this.A[0] + .03 * k * n[1](t * .4), LIM.pitch);
+    const bank = clamp(.22 * this.A[2] + .05 * k * n[3](t * .27), LIM.bank);
+    const yaw = clamp(-this.face * 12 * DEG + .35 * this.V[0] * k + .04 * k * n[5](t * .2), LIM.yaw);
+    const att = this.att, ka = Math.min(1, dt * 5);
+    att[0] = lerp(att[0], pitch, ka); att[1] = lerp(att[1], yaw * free, ka); att[2] = lerp(att[2], bank * free, ka);   // out-of-plane only once clear
+    const lift = -.018 * amp * Math.cos(ph) * k;                  // body rises on each downstroke
+    this.root = [att[2], att[1], att[0], this.P[0], this.P[1] + lift, this.P[2]];
+
+    // ---- head and neck: a slow gaze, pointer, overlays
+    S.neck1.tgt[0] += k * .025 * n[2](t * .3 + 5);
+    S.neck2.tgt[1] += k * .04 * n[3](t * .25 + 9);
+    S.head.tgt[0] += k * .03 * n[5](t * .4 + 1); S.head.tgt[2] += k * .025 * n[2](t * .33 + 20);
+    S.head.tgt[1] += .08 * this.face;
+    if (this.pointer && out) { S.head.tgt[1] += this.pointer[0] * .12; S.neck2.tgt[0] += -this.pointer[1] * .05; }
     let glow = 0;
-    this.active = this.active.filter(act => {
-      const u = (t - act.t0) * act.speed, a = act.a;
+    if (this.plan?.glow) glow = Math.max(glow, track([[0, 0], ...this.plan.glow], t - (this.plan.t0 ?? t)));
+    this.overlays = this.overlays.filter(o => {
+      const u = (t - o.t0) * o.speed, a = o.a;
       if (u > a.dur) return false;
-      for (const k in a.keys) {
-        const [bone, ch] = k.split('.');
-        S[bone].tgt[CH.indexOf(ch)] += track(a.keys[k], u);
-      }
+      for (const key in a.keys) { const [bone, ch] = key.split('.'); S[bone].tgt[CH.indexOf(ch)] += track(a.keys[key], u); }
       if (a.glow) glow = Math.max(glow, track(a.glow, u));
-      if (a.tremor && u > a.tremor[0] && u < a.tremor[1]) {
-        S.head.tgt[2] += a.tremor[2] * Math.sin(u * 150) * (1 - (u - a.tremor[0]) / (a.tremor[1] - a.tremor[0]));
-        S.neck2.tgt[0] += a.tremor[2] * .6 * Math.sin(u * 131 + 1);
-      }
-      if (a.impulses) for (const im of a.impulses) if (!im.done && u >= im[0]) {
-        im.done = true; const [bone, ch] = im[1].split('.'); S[bone].v[CH.indexOf(ch)] += im[2];
-      }
+      if (a.tremor && u > a.tremor[0] && u < a.tremor[1]) S.head.tgt[2] += a.tremor[2] * Math.sin(u * 140) * (1 - (u - a.tremor[0]) / (a.tremor[1] - a.tremor[0]));
       if (a.shakeAt) for (const sh of a.shakeAt) if (!sh.done && u >= sh[0]) {
         sh.done = true; const ang = this.r() * Math.PI * 2; this.shake.vx += Math.cos(ang) * sh[1]; this.shake.vy += Math.sin(ang) * sh[1];
       }
       return true;
     });
-    this.glow += (glow - this.glow) * Math.min(1, dt * 10);
-    // springs (semi-implicit Euler); follow-through against the parent's angular velocity
+    if (this.summonAt != null) {
+      const u = t - this.summonAt;
+      glow = Math.max(glow, u < .35 ? u / .35 * .3 : Math.max(0, 1 - (u - .35) / 1.6));
+      this.flash = u < .35 ? smooth(u / .35) * .5 : Math.max(0, 1 - (u - .35) / .9);
+      if (u > .35 && !this.kicked) { this.kicked = true; this.shake.vx += .4; this.shake.vy -= .3; }
+      if (u > 2.5) { this.summonAt = null; this.kicked = false; this.flash = 0; }
+    }
+    this.glow = lerp(this.glow, glow, Math.min(1, dt * 10));
+
+    // ---- springs on wing / neck bones (semi-implicit Euler), follow-through against the parent's angular velocity
     for (const b of this.skel.bones) {
       const st = S[b.id];
-      if (st.drag && b.p) {
-        const pv = S[b.p.id].v;
-        st.tgt[0] -= st.drag * pv[0]; st.tgt[1] -= st.drag * pv[1]; st.tgt[2] -= st.drag * pv[2];
-      }
-      if (b.id === 'tail1' || b.id === 'l_up' || b.id === 'r_up' || b.id === 'l_mid' || b.id === 'r_mid') {   // inertia from the body's travel
-        st.tgt[0] -= .5 * S.root.v[4] + .3 * S.root.v[5];
-      }
+      if (st.drag && b.p) { const pv = S[b.p.id].v; st.tgt[1] -= st.drag * pv[1]; st.tgt[2] -= st.drag * pv[2]; }
       for (let c = 0; c < 6; c++) {
         const a = st.w * st.w * (st.tgt[c] - st.x[c]) - 2 * st.z * st.w * st.v[c];
         st.v[c] += a * dt; st.x[c] += st.v[c] * dt;
       }
+      st.tgt.fill(0);
     }
-    // camera shake: stiff damped spring
-    const k = 900, c = 18, sh = this.shake;
-    sh.vx += (-k * sh.x - c * sh.vx) * dt; sh.vy += (-k * sh.y - c * sh.vy) * dt;
+    const kk = 900, c = 18, sh = this.shake;
+    sh.vx += (-kk * sh.x - c * sh.vx) * dt; sh.vy += (-kk * sh.y - c * sh.vy) * dt;
     sh.x += sh.vx * dt; sh.y += sh.vy * dt;
   }
 
@@ -323,14 +325,17 @@ export class Motion {
     for (const b of this.skel.bones) {
       const x = this.s[b.id].x;
       b.rx = x[0]; b.ry = x[1]; b.rz = x[2]; b.tx = x[3]; b.ty = x[4]; b.tz = x[5];
-      if (ext && ext[b.id]) {                 // Spine drives the in-plane channels (it has its own physics)
-        const e = ext[b.id];
-        b.rz = e.rz + x[2] * .25; b.tx = e.tx; b.ty = e.ty + (b.id === 'root' ? x[4] : 0);
-        if (b.id === 'l_arm' || b.id === 'r_arm') b.ry += e.rz * 1.1;   // a raised wing also sweeps back, a lowered one forward
+      if (ext && ext[b.id] && b.id !== 'root' && b.id !== 'body') {   // Spine drives in-plane wing / neck rotation only
+        b.rz = ext[b.id].rz * .6 + x[2] * .6;
       }
     }
-    this.skel.byId.chest.sc = 1 + .01 * Math.sin(this.t * 1.9);
+    const r = this.root;
+    if (r) { const b = this.skel.byId.root; [b.rx, b.ry, b.rz, b.tx, b.ty, b.tz] = r; }
+    // rigid body: nothing below the root bends
+    for (const id of ['body', 'chest', 'tail1', 'tail2', 'tail3', 'leg_b', 'leg_b2', 'leg_f', 'arm1', 'arm2']) {
+      const b = this.skel.byId[id]; if (b) { b.rx = b.ry = b.rz = b.tx = b.ty = b.tz = 0; b.sc = 1; }
+    }
   }
 }
 
-export const ACTION_NAMES = Object.keys(ACTIONS);
+export const ACTION_NAMES = [...Object.keys(BEHAVIOURS), ...Object.keys(OVERLAYS)];

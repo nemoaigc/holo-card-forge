@@ -31,6 +31,8 @@ JOBS = CARDS / "jobs"
 SCALE = 2.2
 OFFSET = (.27, .31)
 SEAM = 14          # px feather where original pixels meet generated ones
+MIRROR_PX = 8      # px outside the cut that fade from the mirrored original (halftone continuity)
+CORR_MAX = 24      # max colour correction per channel (larger steps are drawing differences, not tone drift)
 
 PROMPT = (
     "This is Blue-Eyes White Dragon from a Yu-Gi-Oh! card artwork, cut out on a transparent background. The painting was "
@@ -116,27 +118,99 @@ def seam_mae(img, win):
     return round(float(np.concatenate(d).mean()), 2) if d else 0.
 
 
+def window_distance(win):
+    """Euclidean distance (px) from the art-window rectangle, 0 inside. Straight edges, no blurred-corner ghost."""
+    ys, xs = np.nonzero(win > .5)
+    y0, y1, x0, x1 = ys.min(), ys.max(), xs.min(), xs.max()
+    H, W = win.shape
+    dx = np.maximum(np.maximum(x0 - np.arange(W), np.arange(W) - x1), 0).astype(np.float32)
+    dy = np.maximum(np.maximum(y0 - np.arange(H), np.arange(H) - y1), 0).astype(np.float32)
+    return np.hypot(dy[:, None], dx[None, :])
+
+
+def despeckle(rgba, win, keep_px=6):
+    """Outside the window: drop the faint alpha noise NB3 scatters over the empty canvas (anything not within
+    keep_px of a solid body pixel) and clear the colour of fully transparent pixels."""
+    a = rgba[..., 3]
+    solid = Image.fromarray(((a > 128) * 255).astype(np.uint8)).filter(ImageFilter.MaxFilter(2 * keep_px + 1))
+    stray = (np.asarray(solid) == 0) & (win < .5) & (a > 0)
+    rgba[stray] = 0
+    rgba[(rgba[..., 3] == 0) & (win < .5)] = 0
+    return int(stray.sum())
+
+
+def mirror_seam(out, orig, win, px=MIRROR_PX):
+    """Hide the halftone phase jump at the cut: the first px generated pixels outside each window edge fade from the
+    original's mirror image (reflected across the edge, so dots and strokes continue) to the outpaint."""
+    ys, xs = np.nonzero(win > .5)
+    y0, y1, x0, x1 = ys.min(), ys.max(), xs.min(), xs.max()
+    H, W = win.shape
+    for d in range(1, px + 1):
+        w = .75 * (1 - (d - 1) / px) ** 2
+        for dst, src in (((slice(y0, y1 + 1), x0 - d), (slice(y0, y1 + 1), x0 + d)),
+                         ((slice(y0, y1 + 1), x1 + d), (slice(y0, y1 + 1), x1 - d)),
+                         ((y0 - d, slice(x0, x1 + 1)), (y0 + d, slice(x0, x1 + 1))),
+                         ((y1 + d, slice(x0, x1 + 1)), (y1 - d, slice(x0, x1 + 1)))):
+            row = not isinstance(dst[0], slice)
+            idx = dst[0] if row else dst[1]
+            if not 0 <= idx < (H if row else W):
+                continue
+            o, m = out[dst], orig[src]
+            k = (w * (o[..., 3] > 200) * (m[..., 3] > 200))[..., None]
+            o[..., :3] = o[..., :3] * (1 - k) + m[..., :3] * k
+            out[dst] = o
+
+
 def merge(gen, orig, win):
     """Inside the window: the original, pixel for pixel (alpha too). Outside: the outpaint, colour-corrected near the
-    cut so it continues the original — the correction is the original−generated difference measured just inside the
-    border, spread outward and faded over ~SEAM·3 px. Original pixels are never blended."""
+    cut so it continues the original. The correction is the low-frequency original−generated difference measured
+    in a band just inside the border, spread outward, used only where that band supports it (weight ramp, no
+    threshold edge), clamped, and faded with the true distance from the window. Original pixels are never blended."""
     inside = win > .5
     oa = orig[..., 3] / 255
     band = inside & (oa > .9) & (gen[..., 3] > 230) & ~(erode(win, 2 * SEAM) > .5)
-    diff = np.where(band[..., None], orig[..., :3] - gen[..., :3] + 128, 0)
-    corr = spread(diff, band.astype(np.float32), SEAM) - 128
-    near = blur(win, SEAM * 3)                           # .5 at the border, falling to 0 outward
-    fade = np.clip(near * 2, 0, 1)[..., None] * (blur(band.astype(np.float32), SEAM * 2) > .01)[..., None]
+    diff = np.where(band[..., None], orig[..., :3] - gen[..., :3] + 128, 128)
+    support = blur(band.astype(np.float32), SEAM * 2)
+    corr = spread(diff, band.astype(np.float32), SEAM * 2) - 128
+    corr = np.clip(corr, -CORR_MAX, CORR_MAX) * np.clip(support / .2, 0, 1)[..., None]
+    d = window_distance(win)
+    t = np.clip(1 - d / (SEAM * 4), 0, 1)
+    fade = (t * t * (3 - 2 * t))[..., None]
     out = gen.copy()
     out[..., :3] = np.clip(gen[..., :3] + corr * fade, 0, 255)
     out[inside] = orig[inside]
+    mirror_seam(out, orig, win)
+    speck = despeckle(out, win)
     before = gen.copy()
     before[inside] = orig[inside]
     prov = np.zeros(gen.shape[:2] + (3,), np.uint8)
     prov[..., 0] = (inside & (oa > .5)) * 255
     prov[..., 1] = (~inside & (out[..., 3] > 127)) * 255
-    prov[..., 2] = ((fade[..., 0] > .05) & ~inside & (out[..., 3] > 127)) * 255
-    return out, {"before": seam_mae(before, win), "after": seam_mae(out, win)}, prov
+    prov[..., 2] = ((np.abs(corr * fade).max(-1) > 2) & ~inside & (out[..., 3] > 127)) * 255
+    return out, {"before": seam_mae(before, win), "after": seam_mae(out, win), "specks_removed": speck}, prov
+
+
+def remerge(slug):
+    """Re-run the merge on the saved variants (no NB3 calls)."""
+    out = JOBS / slug / "layers" / "full"
+    meta = json.loads((out / "full.json").read_text(encoding="utf-8"))
+    monster = Image.open(JOBS / slug / "layers" / "monster.png").convert("RGBA")
+    size, offset = tuple(meta["canvas"]), tuple(meta["window_offset"])
+    orig = np.asarray(place(monster, size, offset), np.float32)
+    win = np.zeros(size[::-1], np.float32)
+    win[offset[1]:offset[1] + monster.size[1], offset[0]:offset[0] + monster.size[0]] = 1
+    gen = np.asarray(Image.open(out / f"variant_{meta['chosen']}.png").convert("RGBA"), np.float32)
+    return finish(out, meta, gen, orig, win)
+
+
+def finish(out, meta, gen, orig, win):
+    merged, mae, prov = merge(gen, orig, win)
+    meta["window_pixels_exact"] = bool((merged[win > .5] == orig[win > .5]).all())
+    meta["seam_mae"] = mae
+    Image.fromarray(merged.astype(np.uint8), "RGBA").save(out / "full.png")
+    Image.fromarray(prov).save(out / "provenance.png")
+    (out / "full.json").write_text(json.dumps(meta, indent=1), encoding="utf-8")
+    return meta
 
 
 def build(slug, variants=3, client=None):
@@ -168,23 +242,18 @@ def build(slug, variants=3, client=None):
         raise NB3Error("no usable outpaint")
     best = min(ok, key=lambda r: r["score"])
     gen = np.asarray(Image.open(out / f"variant_{best['variant']}.png").convert("RGBA"), np.float32)
-    merged, mae, prov = merge(gen, orig, win)
-    exact = bool((merged[win > .5] == orig[win > .5]).all())
-    Image.fromarray(merged.astype(np.uint8), "RGBA").save(out / "full.png")
-    Image.fromarray(prov).save(out / "provenance.png")
     meta = {"slug": slug, "canvas": list(size), "window_offset": list(offset), "art": list(monster.size),
-            "variants": results, "chosen": best["variant"], "seam_mae": mae, "seam_px": SEAM,
-            "window_pixels_exact": exact}
-    (out / "full.json").write_text(json.dumps(meta, indent=1), encoding="utf-8")
-    return meta
+            "variants": results, "chosen": best["variant"], "seam_px": SEAM}
+    return finish(out, meta, gen, orig, win)
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("slug", nargs="?", default="blue-eyes-white-dragon")
     ap.add_argument("--variants", type=int, default=3)
+    ap.add_argument("--remerge", action="store_true", help="redo the merge from saved variants, no NB3 calls")
     args = ap.parse_args()
-    print(json.dumps(build(args.slug, args.variants), indent=1))
+    print(json.dumps(remerge(args.slug) if args.remerge else build(args.slug, args.variants), indent=1))
 
 
 if __name__ == "__main__":

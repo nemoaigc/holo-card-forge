@@ -115,7 +115,8 @@ async function main() {
   for (const p of PLANES) {
     const m = meta.planes.find(x => x.id === p.id);
     const [img, nrm, px, dp] = await Promise.all([tex(`${DIR}${p.id}.png`), tex(`${DIR}${p.id}_n.png`), pixels(`${DIR}${p.id}.png`), pixels(`${DIR}${p.id}_d.png`)]);
-    const pl = buildPlane(p, m.box, channel(px, 3), channel(dp, 0), m.depth_mean, space, skel);
+    const tp = PLANES.find(x => x.id === 'torso'), tm = meta.planes.find(x => x.id === 'torso');
+    const pl = buildPlane(p, m.box, channel(px, 3), channel(dp, 0), m.depth_mean, space, skel, { z: tp.z, relief: tp.relief, mean: tm.depth_mean });
     const geometry = new Geometry3D({ positions: Float32Array.from(pl.rest), normals: Float32Array.from(pl.nrm), uvs: pl.uvs, indices: pl.indices, dynamic: true, quantizeNormals: false });
     const isNeck = p.id === 'neck';
     // 'blend' keeps the painted edges soft (premultiplied, no alpha-test stair-steps); blended surfaces cast no
@@ -135,7 +136,7 @@ async function main() {
     }
     const mesh = new Mesh3D({ geometry, material: mat, castShadow: false, receiveShadow: true });
     card.addChild(mesh);
-    planes.push({ p, pl, geometry, mat, mesh });
+    planes.push({ p, pl, geometry, mat, mesh, caster });
   }
   window.__verts = planes.reduce((n, x) => n + x.pl.count, 0);
   const neckMat = planes.find(x => x.p.id === 'neck').mat;
@@ -198,6 +199,13 @@ async function main() {
     prof.ms += (performance.now() - t0 - prof.ms) * .05;
     const eye = neckMat.data.eye;
     if (eye) neckMat.data.eye = [eye[0], eye[1], eye[2], .4 + motion.glow * 3.2];
+    // while the wings cross the card plane, a tip a hair behind the face would shadow the face through the depth
+    // bias (a dark wedge on the frame); the wing casters sit out the crossing
+    const crossing = motion.P[2] > .03 && motion.P[2] < .45;
+    for (const x of planes) if (x.p.id.startsWith('wing')) x.caster.castShadow = !crossing;
+    // summon: the art window flares once as the dragon leaves it
+    if (bgMat.emissive) bgMat.emissive.strength = .5 + motion.flash * 1.4;
+    bloom.intensity = .7 + motion.flash * .5;
     cam.position.set(motion.shake.x * .03, motion.shake.y * .03, CAM_Z);
     updateClip();
     // the sun drifts a little so the scales keep catching light even when the card is still
@@ -214,6 +222,17 @@ async function main() {
       setRot(x, y) { rot.x = rot.tx = x; rot.y = rot.ty = y; },
       poke: () => motion.poke(), trigger: (n, A) => motion.trigger(n, A, 1),
       auto(on) { motion.auto = on; },
+      // screen position (CSS px) of an art-px point carried by a bone, for review close-ups
+      screen(id, X, Y) {
+        const b = skel.byId[id], z = b.pivot[2], k = (CAM_Z - z) / CAM_Z, M = b.world;
+        const p = [space.x(X) * k, space.y(Y) * k, z];
+        const q = [0, 1, 2].map(i => M.r[i * 3] * p[0] + M.r[i * 3 + 1] * p[1] + M.r[i * 3 + 2] * p[2] + M.t[i]);
+        const g = card.getGlobalTransform ? card.getGlobalTransform() : card.worldTransform;
+        const e = g.elements ?? g.data ?? g;
+        const w = [0, 1, 2].map(i => e[i] * q[0] + e[4 + i] * q[1] + e[8 + i] * q[2] + e[12 + i]);
+        const r = stage.getBoundingClientRect(), f = Math.tan(cam.fov * DEG / 2), d = cam.position.z - w[2];
+        return [r.width / 2 + (w[0] - cam.position.x) / (d * f * r.width / r.height) * r.width / 2, r.height / 2 - (w[1] - cam.position.y) / (d * f) * r.height / 2, q[2]];
+      },
     };
     frame(0, 0); app.render();
     window.captureReady = true;
