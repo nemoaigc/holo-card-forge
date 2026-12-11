@@ -55,15 +55,15 @@ const BEHAVIOURS = {
     return { dur: d, side, keys: {
       // the fist comes straight at the viewer: the arm swings forward (rx) and in toward the centre line (rz), and the
       // fist grows on top of the perspective so the strike reads head-on
-      [`${arm}.rz`]: [[0, 0], [w, out * .22 * A], [s, -out * .4 * A], [hold, -out * .36 * A], [d, 0]],
-      [`${arm}.rx`]: [[0, 0], [w, .18 * A], [s, -1 * A], [hold, -.92 * A], [d, 0]],
-      [`${fist}.sc`]: [[0, 0], [w, -.04], [s, .3 * A], [hold, .26 * A], [d, 0]],
+      [`${arm}.rz`]: [[0, 0], [w, out * .22 * A], [s, -out * .6 * A], [hold, -out * .55 * A], [d, 0]],
+      [`${arm}.rx`]: [[0, 0], [w, .18 * A], [s, -.72 * A], [hold, -.66 * A], [d, 0]],
+      [`${fist}.sc`]: [[0, 0], [w, -.04], [s, .5 * A], [hold, .44 * A], [d, 0]],
       [`${fore}.sc`]: [[0, 0], [s, .08 * A], [hold, .06 * A], [d, 0]],
       [`${fore}.rz`]: [[0, 0], [w, -out * .34 * A], [s, out * .04], [hold, out * .03], [d, 0]],
       [`${fore}.rx`]: [[0, 0], [w, .12], [s, -.3 * A], [hold, -.28 * A], [d, 0]],
       [`${fist}.rz`]: [[0, 0], [w, -out * .1], [s, out * .06], [d, 0]],
       'root.ry': [[0, 0], [w, -yawSide * .13 * A], [s, yawSide * .15 * A], [hold, yawSide * .12 * A], [d, 0]],
-      'root.tz': [[0, 0], [w, -.07 * A], [s, .24 * A], [hold, .2 * A], [d, 0]],
+      'root.tz': [[0, 0], [w, -.08 * A], [s, .32 * A], [hold, .27 * A], [d, 0]],
       'root.ty': [[0, 0], [w, -.03 * A], [s, -.05 * A], [hold, -.04 * A], [d, 0]],
       'root.rx': [[0, 0], [w, -.03], [s, .07 * A], [hold, .06 * A], [d, 0]],
       'head.rx': [[0, 0], [w, .05], [s, .1 * A], [d, 0]],
@@ -200,7 +200,7 @@ export class Giant {
     if (this.mode === 'in') {
       this.mode = 'out';
       this.plan = { name: 'summon', a: summonPlan(this.r, this.out), t0: this.t, fired: new Set() };
-      this.nextAct = this.t + this.plan.a.dur + 1 + this.r() * 1.5;
+      this.nextAct = this.t + this.plan.a.dur + .4 + this.r() * .8;
     } else {
       this.mode = 'in';
       this.plan = { name: 'recall', a: recallPlan(this.out), t0: this.t, fired: new Set() };
@@ -234,7 +234,7 @@ export class Giant {
     if (this.plan && t - this.plan.t0 > this.plan.a.dur) this.plan = null;
     if (out && !this.plan && this.auto && t >= this.nextAct && !this.acts.length) {
       this.pick();
-      this.nextAct = t + this.acts[0].a.dur + 1.6 + this.r() * 2.8;
+      this.nextAct = t + this.acts[0].a.dur + .5 + this.r() * 1.6;
     }
     // ---- root target: rest or out pose, or the summon / recall track
     this.scl = {};

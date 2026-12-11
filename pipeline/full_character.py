@@ -176,6 +176,42 @@ def mirror_seam(out, orig, win, px=MIRROR_PX, w0=.75, skip=0, power=2., edges=("
             out[dst] = o
 
 
+def tone_match(out, orig, win, edge, span=None, px=150, skip=0, band=24):
+    """Top / bottom edge: carry the original's low-frequency tone across the cut. Per column, the mean colour of the
+    band just inside the edge (rim rows skipped) minus that of the band just outside is added to the outpaint, fading
+    out over px rows (a shadow that continues past the cut instead of stopping at it). Window pixels are untouched."""
+    ys, xs = np.nonzero(win > .5)
+    y0, y1, x0, x1 = ys.min(), ys.max(), xs.min(), xs.max()
+    a, b = (x0 + span[0], x0 + span[1]) if span else (x0, x1 + 1)
+    sign = 1 if edge == "bottom" else -1
+    e = y1 if edge == "bottom" else y0
+    ins = [e - sign * (skip + k) for k in range(1, band + 1)]
+    outs = [e + sign * k for k in range(1, band + 1)]
+    if min(outs + ins) < 0 or max(outs + ins) >= win.shape[0]:
+        return
+    def mean_rows(img, rows):
+        m = img[rows, a:b]
+        w = (m[..., 3] > 200).astype(np.float32)[..., None]
+        return (m[..., :3] * w).sum(0), w.sum(0)
+    si, wi = mean_rows(orig, ins)
+    so, wo = mean_rows(out, outs)
+    ok = (wi > band * .5) & (wo > band * .5)
+    delta = np.where(ok, si / np.maximum(wi, 1) - so / np.maximum(wo, 1), 0)
+    k = np.ones(31, np.float32) / 31                     # smooth along the edge: tone, not texture
+    delta = np.stack([np.convolve(delta[:, c], k, mode="same") for c in range(3)], -1)
+    ramp = np.clip((np.arange(b - a) + 1) / 24, 0, 1) * np.clip((b - a - np.arange(b - a)) / 24, 0, 1)
+    for d in range(1, px + 1):
+        y = e + sign * d
+        if not 0 <= y < win.shape[0]:
+            break
+        t = 1 - (d - 1) / px
+        f = (t * t * (3 - 2 * t)) * ramp
+        row = out[y, a:b]
+        solid = (row[..., 3] > 0)[..., None]
+        row[..., :3] = np.clip(row[..., :3] + delta * f[:, None] * solid, 0, 255)
+        out[y, a:b] = row
+
+
 def merge(gen, orig, win, seam=None):
     """Inside the window: the original, pixel for pixel (alpha too). Outside: the outpaint, colour-corrected near the
     cut so it continues the original. The correction is the low-frequency original−generated difference measured
@@ -187,18 +223,24 @@ def merge(gen, orig, win, seam=None):
     diff = np.where(band[..., None], orig[..., :3] - gen[..., :3] + 128, 128)
     support = blur(band.astype(np.float32), SEAM * 2)
     corr = spread(diff, band.astype(np.float32), SEAM * 2) - 128
-    corr = np.clip(corr, -CORR_MAX, CORR_MAX) * np.clip(support / .2, 0, 1)[..., None]
+    seam = dict(seam or {})
+    corr_max, corr_px = seam.pop("corr_max", CORR_MAX), seam.pop("corr_px", SEAM * 4)
+    corr = np.clip(corr, -corr_max, corr_max) * np.clip(support / .2, 0, 1)[..., None]
     d = window_distance(win)
-    t = np.clip(1 - d / (SEAM * 4), 0, 1)
+    t = np.clip(1 - d / corr_px, 0, 1)
     fade = (t * t * (3 - 2 * t))[..., None]
     out = gen.copy()
     out[..., :3] = np.clip(gen[..., :3] + corr * fade, 0, 255)
     out[inside] = orig[inside]
-    # per card ("full" → "seam"): a stronger, longer mirror on the edges listed there (e.g. a cut through dense hatching)
-    seam = dict(seam or {})
+    # per card ("full" → "seam"): a stronger, longer mirror on the edges listed there (e.g. a cut through dense hatching);
+    # corr_max / corr_px: how strong and how far the tone correction reaches (a shadow that continues past the cut)
     strong = tuple(seam.pop("edges", ()))
     mirror_seam(out, orig, win, edges=tuple(e for e in ("left", "right", "top", "bottom") if e not in strong))
+    tone = seam.pop("tone_px", 0)
     if strong:
+        for edge in strong:
+            if tone and edge in ("top", "bottom"):
+                tone_match(out, orig, win, edge, seam.get("span"), tone, seam.get("skip", 0))
         mirror_seam(out, orig, win, edges=strong, **seam)
     speck = despeckle(out, win)
     before = gen.copy()

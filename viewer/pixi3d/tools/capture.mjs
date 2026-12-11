@@ -1,7 +1,8 @@
 // Review renders for viewer/pixi3d (needs `playwright` or `playwright-core` and a Chromium; not used by the page).
 //
 // Any mode takes --card <slug> (default Blue-Eyes); close-up spots and sweep joints come from cards/pixi3d/<slug>.json.
-//   node viewer/pixi3d/tools/capture.mjs frames <outdir> [--secs 16] [--fps 10] [--dpr 1] [--seed n]   summon → random flight → recall; rotY −20° → +20° → −20°
+//   node viewer/pixi3d/tools/capture.mjs frames <outdir> [--secs 16] [--fps 10] [--dpr 1] [--seed n] [--recall s] [--acts t:name,…] [--noauto]
+//                                                       summon → random behaviours (or the scripted --acts) → recall; rotY −20° → +20° → −20°
 //   node viewer/pixi3d/tools/capture.mjs closeups <outdir> [--times a,b,…]                       2× crops tracking neck, shoulder, hip, leg, wing tips
 //   node viewer/pixi3d/tools/capture.mjs sweep <outdir> [--angles …]                             cutout joints held at fixed angles, 2× crops
 //   node viewer/pixi3d/tools/capture.mjs side <out.png> [--summon]                             rotY −45°
@@ -46,7 +47,7 @@ if (mode === 'frames') {
   const back = Number(opt('recall', CFG.motion === 'giant' ? 3.2 : 2.2));
   const plan = flag('legacy') ? [[.3, 'roar'], [3.4, 'poke'], [5.6, 'tail'], [6.9, 'flap']] : [[.4, 'poke'], [secs - back, 'poke']];
   for (const tr of (opt('acts', '') || '').split(',').filter(Boolean)) { const [at, name] = tr.split(':'); plan.push([Number(at), name]); }
-  await page.evaluate(on => { cap.auto(on); }, !flag('legacy'));
+  await page.evaluate(on => { cap.auto(on); }, !flag('legacy') && !flag('noauto'));   // --noauto: only the --acts at:name list
   for (let f = 0; f < n; f++) {
     const t = f / fps;
     for (const [at, what] of plan) if (Math.abs(at - t) < .5 / fps)

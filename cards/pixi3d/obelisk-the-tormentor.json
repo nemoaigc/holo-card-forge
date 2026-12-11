@@ -8,7 +8,7 @@
    "",
    " Every straight cut line must disappear: the fists below the forearm guards are fully drawn, both feet are fully inside the canvas, and the wing spikes end in sharp tips."
   ],
-  "seam": {"edges": ["bottom"], "span": [345, 745], "px": 40, "w0": 1.0, "skip": 2, "power": 1.5}
+  "seam": {"edges": ["bottom"], "span": [345, 745], "px": 40, "w0": 1.0, "skip": 2, "power": 1.5, "tone_px": 160}
  },
  "eye": {"at": [488, 97, 18], "plane": "head"},
  "rig": {
@@ -226,8 +226,8 @@
   },
   "limb": {
    "head": [-0.26, 0.26],
-   "l_arm": [-0.44, 0.44],
-   "r_arm": [-0.44, 0.44],
+   "l_arm": [-0.44, 0.62],
+   "r_arm": [-0.62, 0.44],
    "l_fore": [-0.44, 0.44],
    "r_fore": [-0.44, 0.44],
    "l_fist": [-0.35, 0.35],
@@ -244,7 +244,7 @@
   },
   "rigid": ["body"],
   "giant": {
-   "out": {"ty": 0.42, "tz": 0.8, "sc": 0.92},
+   "out": {"ty": 0.52, "tz": 0.8, "sc": 1.0},
    "weights": {"punch": 3, "clench": 2, "roar": 2, "spread": 2, "look": 2},
    "arms": {"l": ["l_arm", "l_fore", "l_fist", -1], "r": ["r_arm", "r_fore", "r_fist", 1]},
    "feet": [[230, 1960], [700, 1960]],
