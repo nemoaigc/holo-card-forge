@@ -1,6 +1,7 @@
 // Viewer v3 UI: wallpaper temple + theme skins (docs/design.md). Rendering lives in holo.js and friends;
 // this file only wires data, skins, panel controls, input and the render loop.
 import { createHolo, FINISHES, TEXT_MODES } from './holo.js';
+import { windowed } from './window2d.js';
 import { clearOverlay } from './popout.js';
 import { BG_ANIM } from './bganim.js';
 import { SKIN_IDS, loadSkin, applySkin, icons, levelGlyph } from './skin.js';
@@ -505,7 +506,7 @@ async function open(slug) {
   canvas.hidden = false; flat.hidden = true; flat.removeAttribute('src'); $('fx').hidden = true; $('sheen').hidden = true;
   const base = `${card.theme.base}${card.slug}/`;
   let data;
-  try { data = await getJSON(`${base}card.json`); } catch (err) { statusEl.textContent = '读取失败'; console.error(err); return ready(); }
+  try { data = windowed(await getJSON(`${base}card.json`)); } catch (err) { statusEl.textContent = '读取失败'; console.error(err); return ready(); }
   if (token !== openToken) return;
   card3d.style.setProperty('--card-ar', `${data.width} / ${data.height}`);
   setWall(base + data.layers.background);

@@ -102,7 +102,28 @@ def ring_monster_alpha(job, card, box, off, mon_alpha):
     return extend(mon_alpha, off, (W, H), "edge"), "edge"
 
 
-def rewindow(entry, cards=CARDS):
+def nb3_ring(job, slug, kind, printed_rgb, client=None):
+    """NB3 on the printed window crop (existing BACKGROUND / MONSTER prompts), cached as layers/window/nb3_<kind>.png.
+    Only the ring outside art_rect is taken from it; the caller keeps every printed / existing pixel inside."""
+    out = job / "layers" / "window" / f"nb3_{kind}.png"
+    if not out.exists():
+        from pipeline.nb3 import Client, settings
+        client = client or Client(*settings(), cache=CARDS / "cache")
+        img = Image.fromarray(np.clip(printed_rgb, 0, 255).astype(np.uint8), "RGB")
+        res = client.generate(kind, img, job, label=f"window_ring:{kind}")
+        res.convert("RGBA" if kind == "monster" else "RGB").resize(img.size, Image.Resampling.LANCZOS).save(out)
+    return Image.open(out)
+
+
+def match_mean(src, ref, mask, r=24):
+    """Shift src's local mean colour onto ref's where both are known (mask), so a generated patch meets the
+    printed pixels around it without a tone step."""
+    m = mask.astype(np.float32)
+    d = _blur((ref - src) * m[..., None], r) / np.maximum(_blur(m, r), 1e-3)[..., None]
+    return src + d
+
+
+def rewindow(entry, cards=CARDS, nb3=()):
     job = cards / "jobs" / entry["slug"]
     with lock(job / ".lock"):
         L = job / "layers"
@@ -143,6 +164,9 @@ def rewindow(entry, cards=CARDS):
         mon = Image.open(L / "monster.png").convert("RGBA")
         mon_a = np.asarray(mon.getchannel("A"), np.float32)
         ring_a, how = ring_monster_alpha(job, card, box, off, mon_a)
+        if "monster" in nb3:                     # NB3 cut-out of the window crop: alpha for the ring
+            nm = np.asarray(nb3_ring(job, entry["slug"], "monster", printed).convert("RGBA"), np.float32)
+            ring_a, how = nm[..., 3], "nb3"
         ring_a = np.where(inner, 0, ring_a)
         # monster: old pixels inside art_rect, printed pixels in the ring where the figure covers it
         m = extend(np.asarray(mon, np.float32), off, (W, H), "constant")
@@ -157,7 +181,12 @@ def rewindow(entry, cards=CARDS):
         near = _blur(((ring_a > 20) | looks).astype(np.float32), 4) > .02
         free = ~inner & ~near
         bg = np.where(free[..., None], printed, bg)
-        bg = inpaint(bg, inner | free)
+        if "background" in nb3:                  # NB3 scenery where the monster covered the ring, tone-matched
+            gen = np.asarray(nb3_ring(job, entry["slug"], "background", printed).convert("RGB"), np.float32)
+            gen = match_mean(gen, bg, inner | free)
+            bg = np.where((inner | free)[..., None], bg, gen)
+        else:
+            bg = inpaint(bg, inner | free)
         Image.fromarray(np.clip(bg, 0, 255).astype(np.uint8)).save(out / "background.png")
         for name in ("depth.png", "bg_depth.png", "structure.png"):
             if (L / name).exists():
@@ -175,4 +204,9 @@ def rewindow(entry, cards=CARDS):
 
 
 if __name__ == "__main__":
+    # --nb3 background,monster SLUG…: redo the ring with NB3 (each kind is one call per card, cached)
+    if sys.argv[1:2] == ["--nb3"]:
+        kinds = tuple(sys.argv[2].split(","))
+        del sys.argv[1:3]
+        sys.exit(card_cli(lambda e: rewindow(e, nb3=kinds), __doc__))
     sys.exit(card_cli(rewindow, __doc__))
