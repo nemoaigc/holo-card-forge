@@ -77,7 +77,12 @@ export function makeSpace(meta) {
     x: px => (ax + px - cw / 2) * s,                 // art px → world
     y: py => (ch / 2 - ay - py) * s,
     artRect: [(ax - cw / 2) * s, (ch / 2 - ay) * s, aw * s, ah * s],   // left, top, w, h (world)
+    // the printed window (inner edge of the bevel, pipeline/rewindow.py): the hole, walls and clip; art px
+    // (above) stay the layers' coordinate frame. bgRect: the pixel box of the background plate.
+    win: meta.window ? ltrb(meta.window) : [(ax - cw / 2) * s, (ch / 2 - ay) * s, aw * s, ah * s],
+    bgRect: meta.bg_box ? ltrb(meta.bg_box) : [(ax - cw / 2) * s, (ch / 2 - ay) * s, aw * s, ah * s],
   };
+  function ltrb([l, t, r, b]) { return [(l - cw / 2) * s, (ch / 2 - t) * s, (r - l) * s, (b - t) * s]; }
 }
 
 // ---- tiny affine math: {r: 3x3 row-major, t: xyz} ----

@@ -269,14 +269,27 @@ def build(slug, out_dir=None, use_full=True, use_rig=True):
         r = np.hypot(xs - cx, ys - cy)
         meta["eye"] = [int(cx) + ox, int(cy) + oy, int(min(24, np.percentile(r, 80) + 6))]
     # card face with the art window cut out
-    ui = Image.open(L / "ui.png").convert("RGBA")
+    # the detected window's ui (pipeline/rewindow.py) when present: hole at the inner edge of the bevel
+    win_ui = L / "window" / "ui.png"
+    ui = Image.open(win_ui if card.get("window_box") and win_ui.exists() else L / "ui.png").convert("RGBA")
     ax, ay, aw, ah = card["art_rect"]
     face = np.asarray(ui).copy()
     face[ay:ay + ah, ax:ax + aw, 3] = 0
     Image.fromarray(face, "RGBA").save(out / "face.png", optimize=True)
-    bg = np.asarray(Image.open(L / "background.png").convert("RGB"), np.float32)
-    bgd = np.asarray(Image.open(L / "bg_depth.png").convert("L"), np.float32) / 255
+    if card.get("window_box"):            # the art_rect cut, for before/after reviews (?window=0)
+        old = np.asarray(Image.open(L / "ui.png").convert("RGBA")).copy()
+        old[ay:ay + ah, ax:ax + aw, 3] = 0
+        Image.fromarray(old, "RGBA").save(out / "face_artrect.png", optimize=True)
+    # background plate: the detected window's (pipeline/rewindow.py: layers/window/) when present, else art_rect's
+    WL = L / "window" if card.get("window_box") and (L / "window" / "background.png").exists() else L
+    bg_img = Image.open(WL / "background.png").convert("RGB")
+    bg = np.asarray(bg_img, np.float32)
+    bgd = np.asarray(Image.open(WL / "bg_depth.png").convert("L"), np.float32) / 255
     Image.fromarray(normal_map(blur(bgd, 4) + (luminance(bg) - blur(luminance(bg), 5)) * .3, 14.0)).save(out / "bg_n.png")
+    bg_img.save(out / "bg.png")
+    if WL is not L:
+        meta["window"] = card["window"]            # sub-pixel hole, source px [l, t, r, b]
+        meta["bg_box"] = card["window_box"]        # pixel box of bg.png, source px
     meta["art_rect"] = card["art_rect"]
     meta["card"] = [card["width"], card["height"]]
     (out / "layers.json").write_text(json.dumps(meta, indent=1), encoding="utf-8")
