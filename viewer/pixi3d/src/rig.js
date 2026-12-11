@@ -15,14 +15,15 @@ export const BONES = [
   ['neck1', 'chest', [690, 561], [611, 417]],
   ['neck2', 'neck1', [611, 417], [637, 319]],
   ['head', 'neck2', [637, 319], [989, 170]],
-  ['jaw', 'head', [748, 326], [976, 352]],
-  ['arm1', 'chest', [807, 652], [911, 822]],
-  ['arm2', 'arm1', [911, 822], [1106, 743]],
-  ['tail1', 'body', [416, 861], [208, 848]],
-  ['tail2', 'tail1', [208, 848], [65, 900]],
-  ['tail3', 'tail2', [65, 900], [65, 1030]],
-  ['leg_b', 'body', [325, 965], [195, 1095]],
-  ['leg_b2', 'leg_b', [195, 1095], [65, 1213]],
+  ['jaw', 'head', [760, 350], [960, 400]],
+  ['arm1', 'chest', [850, 700], [905, 825]],
+  ['arm2', 'arm1', [905, 825], [1080, 760]],
+  ['tail1', 'body', [440, 880], [110, 905]],
+  ['tail2', 'tail1', [110, 905], [0, 1050]],
+  ['tail3', 'tail2', [0, 1050], [200, 1060]],
+  ['leg_b', 'body', [390, 1040], [245, 985]],
+  ['leg_b2', 'leg_b', [245, 985], [155, 1135]],
+  ['foot_b', 'leg_b2', [155, 1135], [40, 1220]],
   ['leg_f', 'body', [520, 1000], [535, 1180]],
   // near (left) wing: shoulder → elbow → wrist → fingers
   ['l_arm', 'chest', [497, 644], [430, 450]],
@@ -40,21 +41,45 @@ export const BONES = [
   ['r_low', 'r_fore', [1041, 261], [1028, 600]],
 ];
 
-// Plane stack, back to front. Torso, tail, hind leg and front arm are cut from one painting, so they ride the body
-// rigidly (bending them opens seams where the painting hides what is behind); only wings and neck/head deform.
+// Plane stack, back to front. Planes whose layers exist in layers.json are used (old caches: tail/leg/arm/torso/
+// neck; rig caches from pipeline/rig_parts.py: rigid segments with overlap caps).
 // join: near `at` the plane's surface follows the torso's (same depth + relief, `off` in front/behind), easing to its
-// own depth over `reach` art px. Without it the planes sit at different depths and slide apart (parallax) at the
-// joint as soon as the dragon turns, which shows as a blurred double edge at neck, shoulder and hips. z: base depth of the plane; relief: depth.png range mapped to z.
+// own depth over `reach` art px, so planes don't slide apart (parallax) at a joint when the dragon turns.
+// parent (rigid segments): the surface is the parent's surface + eps (behind it at the joint, so the parent hides the
+// cap) + lift easing in with distance from the segment's pivot. Every segment rides one bone, unweighted: a cutout
+// rig, no mesh deformation.
 export const PLANES = [
   // wings slope back from the shoulder (root) to z at the tips, so they stay attached seen from the side
   { id: 'wing_far', z: -.34, root: [840, 590], rootZ: .03, reach: 520, relief: .10, bones: ['r_arm', 'r_fore', 'r_up', 'r_up2', 'r_mid', 'r_low'], rough: .55 },
   { id: 'wing_near', z: -.16, root: [497, 644], rootZ: .04, reach: 560, relief: .10, bones: ['l_arm', 'l_fore', 'l_up', 'l_up2', 'l_mid', 'l_low'], rough: .55 },
+  { id: 'tail_b', parent: 'tail_a', pivot: [110, 905], eps: -.01, lift: -.05, reach: 260, bones: ['tail2'], rough: .4 },
+  { id: 'tail_a', parent: 'torso', pivot: [440, 880], eps: -.01, lift: -.05, reach: 320, bones: ['tail1'], rough: .4 },
   { id: 'tail', z: -.03, relief: .14, join: { at: [470, 880], reach: 300, off: -.012 }, bones: ['body'], rough: .4 },
+  { id: 'foot', parent: 'shin', pivot: [155, 1135], eps: -.01, lift: .01, reach: 120, bones: ['foot_b'], rough: .4 },
+  { id: 'shin', parent: 'thigh', pivot: [245, 985], eps: -.01, lift: .02, reach: 150, bones: ['leg_b2'], rough: .4 },
+  { id: 'thigh', parent: 'torso', pivot: [390, 1040], eps: -.01, lift: .02, reach: 150, bones: ['leg_b'], rough: .4 },
   { id: 'leg', z: .02, relief: .1, join: { at: [520, 985], reach: 170, off: -.008 }, bones: ['body'], rough: .4 },
+  { id: 'arm_fore', parent: 'arm_up', pivot: [905, 825], eps: -.01, lift: .12, reach: 220, bones: ['arm2'], rough: .38 },
+  { id: 'arm_up', parent: 'torso', pivot: [850, 700], eps: -.01, lift: .06, reach: 170, bones: ['arm1'], rough: .38 },
   { id: 'torso', z: .07, relief: .16, bones: ['body'], rough: .38 },
-  { id: 'neck', z: .17, relief: .14, join: { at: [690, 575], reach: 260, off: .012 }, bones: ['chest', 'neck1', 'neck2', 'head', 'jaw'], rough: .35 },
+  { id: 'neck', z: .17, relief: .14, join: { at: [690, 575], reach: 260, off: .012 }, bones: ['chest', 'neck1', 'neck2', 'head'], rough: .35 },
+  { id: 'jaw', parent: 'neck', pivot: [760, 350], eps: .01, lift: 0, reach: 100, bones: ['jaw'], rough: .35 },
   { id: 'arm', z: .26, relief: .12, join: { at: [800, 660], reach: 220, off: .012 }, bones: ['body'], rough: .38 },
 ];
+const PLANE = Object.fromEntries(PLANES.map(p => [p.id, p]));
+
+// Surface depth of a plane at art px (X, Y) for depth sample d (0..1). ctx.mean: plane id → depth_mean.
+export function surfaceZ(plane, X, Y, d, ctx) {
+  if (plane.parent) {
+    const t = Math.min(1, Math.hypot(X - plane.pivot[0], Y - plane.pivot[1]) / plane.reach), u = t * t * (3 - 2 * t);
+    return surfaceZ(PLANE[plane.parent], X, Y, d, ctx) + plane.eps + plane.lift * u;
+  }
+  const own = planeZ(plane, X, Y) + plane.relief * (d - (ctx.mean[plane.id] ?? .5));
+  if (!plane.join) return own;
+  const j = plane.join, t = Math.min(1, Math.hypot(X - j.at[0], Y - j.at[1]) / j.reach), u = t * t * (3 - 2 * t);
+  const T = PLANE.torso, tz = T.z + j.off + T.relief * (d - (ctx.mean.torso ?? .5));
+  return tz + (own - tz) * u;
+}
 
 export const CARD_W = 2;
 // Camera distance used for multiplane compensation: a point at depth z is drawn at (cam − z)/cam of its art
@@ -105,11 +130,11 @@ function mul(a, b, o) {          // o = a · b (affine)
 const ident = () => ({ r: new Float32Array([1, 0, 0, 0, 1, 0, 0, 0, 1]), t: new Float32Array(3) });
 
 export class Skeleton {
-  constructor(space) {
+  constructor(space, ctx = { mean: {} }, has = () => true) {
     this.bones = BONES.map(([id, parent, h, t]) => {
-      const plane = PLANES.find(p => p.bones.includes(id));
+      const plane = PLANES.find(p => has(p.id) && p.bones.includes(id)) || PLANES.find(p => p.bones.includes(id));
       const [hx, hy] = h, [tx, ty] = t;
-      const z = plane ? planeZ(plane, hx, hy) : .05;
+      const z = plane ? surfaceZ(plane, hx, hy, ctx.mean[plane.id] ?? ctx.mean.torso ?? .5, ctx) : .05;
       return { id, parent, headPx: [hx, hy], tailPx: [tx, ty], pivot: [space.x(hx) * comp(z), space.y(hy) * comp(z), z],
         rx: 0, ry: 0, rz: 0, tx: 0, ty: 0, tz: 0, sc: 1, world: ident(), local: ident() };
     });
@@ -140,7 +165,7 @@ function segDist(px, py, a, b) {
 }
 
 // Build the grid for one plane. alpha/depth: Uint8 arrays of the crop (w×h), box: crop rect in art px.
-export function buildPlane(plane, box, alpha, depth, depthMean, space, skel, torso = null) {
+export function buildPlane(plane, box, alpha, depth, space, skel, ctx) {
   const [x0, y0, x1, y1] = box, w = x1 - x0, h = y1 - y0;
   const nx = Math.ceil(w / CELL), ny = Math.ceil(h / CELL);
   // occupied cells (dilated by one), sampled from alpha
@@ -171,14 +196,7 @@ export function buildPlane(plane, box, alpha, depth, depthMean, space, skel, tor
   const K = Math.min(3, bones.length);
   const wIdx = new Uint8Array(nv * K), wVal = new Float32Array(nv * K);
   const dAt = (x, y) => depth[Math.min(h - 1, Math.max(0, Math.round(y))) * w + Math.min(w - 1, Math.max(0, Math.round(x)))] / 255;
-  const zAt = (x, y) => {
-    const X = x0 + x - space.ox, Y = y0 + y - space.oy, d = dAt(x, y);
-    const own = planeZ(plane, X, Y) + plane.relief * (d - depthMean);
-    if (!plane.join || !torso) return own;
-    const j = plane.join, t = Math.min(1, Math.hypot(X - j.at[0], Y - j.at[1]) / j.reach), u = t * t * (3 - 2 * t);
-    const tz = torso.z + j.off + torso.relief * (d - torso.mean);
-    return tz + (own - tz) * u;
-  };
+  const zAt = (x, y) => surfaceZ(plane, x0 + x - space.ox, y0 + y - space.oy, dAt(x, y), ctx);
   for (let b = 0; b <= ny; b++) for (let a = 0; a <= nx; a++) {
     const v = vid[b * (nx + 1) + a];
     if (v < 0) continue;

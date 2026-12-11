@@ -122,7 +122,7 @@ def bbox(alpha, pad=8):
     return [max(0, xs.min() - pad), max(0, ys.min() - pad), min(w, xs.max() + 1 + pad), min(h, ys.max() + 1 + pad)]
 
 
-def build(slug, out_dir=None, use_full=True):
+def build(slug, out_dir=None, use_full=True, use_rig=True):
     job = JOBS / slug
     L = job / "layers"
     out = Path(out_dir) if out_dir else L / "pixi3d"
@@ -152,7 +152,21 @@ def build(slug, out_dir=None, use_full=True):
         return [(x + ox, y + oy) for x, y in poly]
 
     planes = PLANES[slug]
+    # riggable segments (pipeline/rig_parts.py): body layers come ready-made, cut and capped; wings stay as below
+    rig_dir = L / "rig"
+    rig = None
+    if use_rig and fmeta and (rig_dir / "rig.json").exists():
+        from pipeline.rig_parts import SPECS as RIG_SPECS
+        rig = RIG_SPECS.get(slug)
+    body_outside = None
+    if rig:
+        planes = [p for p in planes if p.get("extend")] + [{"id": lid, "rig": True} for lid in rig["order"]]
+        m = Image.new("L", size, 0)
+        ImageDraw.Draw(m).polygon(shift(rig["body_outside"]), fill=255)
+        body_outside = np.asarray(m) > 127
     masks = {p["id"]: poly_mask(size, shift(p["poly"]), FEATHER) for p in planes if "poly" in p}
+    if rig:
+        masks["neck"] = poly_mask(size, shift(rig["layers"]["neck"]["poly"]), 0)
     unders = {p["id"]: poly_mask(size, shift(p["under"]), FEATHER) for p in planes if "under" in p}
     # a plane behind the torso keeps a band under it (the torso cuts it exactly), so their feathered edges don't
     # both thin out at the joint and let the background through
@@ -162,7 +176,10 @@ def build(slug, out_dir=None, use_full=True):
     order = [p["id"] for p in planes]
     meta = {"slug": slug, "art": list(art_size), "space": list(size), "offset": [ox, oy], "planes": []}
     for p in planes:
-        img = place(L / p["src"])
+        if p.get("rig"):
+            img = np.asarray(Image.open(rig_dir / f"{p['id']}.png").convert("RGBA"), np.float32)
+        else:
+            img = place(L / p["src"])
         if full_img is not None and p.get("extend"):
             # generated wing beyond the window: the outpaint outside the window on this side of the body
             side = np.zeros(size[::-1], bool)
@@ -172,11 +189,18 @@ def build(slug, out_dir=None, use_full=True):
             else:
                 side[:, cx:] = True
             take = side & (win < .5) & (full_img[..., 3] > 40)
+            if body_outside is not None:
+                take &= ~body_outside               # the outpainted tail and hind foot belong to the body layers
             img[take] = full_img[take]
         a = img[..., 3] / 255
-        a = np.clip((a - .35) / .3, 0, 1)                     # drop faint sketch remnants of removed parts
-        a = np.minimum(a, opened(a, 5))                         # and thin stray strokes
-        if "poly" in p:
+        if p.get("rig"):
+            pass                                    # already cleaned and cut exactly (rest composite = source)
+        else:
+            a = np.clip((a - .35) / .3, 0, 1)                 # drop faint sketch remnants of removed parts
+            a = np.minimum(a, opened(a, 5))                     # and thin stray strokes
+        if p.get("rig"):
+            pass
+        elif "poly" in p:
             a = a * (unders.get(p["id"], masks[p["id"]]))
         elif p.get("rest"):
             idx = order.index(p["id"])

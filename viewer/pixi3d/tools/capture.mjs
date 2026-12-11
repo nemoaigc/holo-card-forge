@@ -2,6 +2,7 @@
 //
 //   node viewer/pixi3d/tools/capture.mjs frames <outdir> [--secs 16] [--fps 10] [--dpr 1] [--seed n]   summon → random flight → recall; rotY −20° → +20° → −20°
 //   node viewer/pixi3d/tools/capture.mjs closeups <outdir> [--times a,b,…]                       2× crops tracking neck, shoulder, hip, leg, wing tips
+//   node viewer/pixi3d/tools/capture.mjs sweep <outdir> [--angles …]                             cutout joints held at fixed angles, 2× crops
 //   node viewer/pixi3d/tools/capture.mjs side <out.png> [--summon]                             rotY −45°
 //   node viewer/pixi3d/tools/capture.mjs perf [--spine] [--summoned] [--renderer webgl]                                        fps: 2× DPR, then 4× CPU throttle
 //
@@ -53,8 +54,11 @@ if (mode === 'frames') {
   const out = args[1], secs = Number(opt('secs', 20));
   mkdirSync(out, { recursive: true });
   const page = await open(700, 900, 2, '&capture=1&dpr=2');
-  const spots = [['neck', 'neck1', 690, 575], ['shoulder', 'body', 800, 690], ['hip_tail', 'body', 430, 900],
-    ['hind_leg', 'body', 520, 1060], ['wingtip_far', 'r_up2', 1560, 80], ['wingtip_near', 'l_up2', -380, -340]];
+  const spots = flag('joints')
+    ? [['jaw', 'jaw', 760, 350], ['neck', 'neck1', 690, 575], ['shoulder', 'arm1', 850, 700], ['elbow', 'arm2', 905, 825],
+      ['hip_tail', 'tail1', 440, 880], ['tail_mid', 'tail2', 110, 905], ['hock', 'leg_b2', 245, 985], ['ankle', 'foot_b', 155, 1135]]
+    : [['neck', 'neck1', 690, 575], ['shoulder', 'body', 800, 690], ['hip_tail', 'body', 430, 900],
+      ['hind_leg', 'body', 520, 1060], ['wingtip_far', 'r_up2', 1560, 80], ['wingtip_near', 'l_up2', -380, -340]];
   const times = (opt('times', '') || '0.6,0.75,0.9,1.2,2,3.5,5,6.5,8,9.5,11,12.5,14,15.5,17,18.6,19.4').split(',').map(Number);
   await page.evaluate(() => cap.auto(true));
   let t = 0, i = 0;
@@ -71,6 +75,21 @@ if (mode === 'frames') {
       await page.screenshot({ path: path.join(out, `${String(i).padStart(2, '0')}_${T.toFixed(2)}_${name}.png`), clip: { x: cx - R, y: cy - R, width: 2 * R, height: 2 * R } });
     }
     i++;
+  }
+} else if (mode === 'sweep') {
+  // each cutout joint held at −30…+30° (in the card, head-on, 2× DPR); crops around the joint, one row per joint
+  const out = args[1];
+  mkdirSync(out, { recursive: true });
+  const page = await open(700, 900, 2, '&capture=1&dpr=2');
+  const joints = [['tail1', 440, 880], ['tail2', 110, 905], ['leg_b', 390, 1040], ['leg_b2', 245, 985], ['foot_b', 155, 1135],
+    ['arm1', 850, 700], ['arm2', 905, 825], ['jaw', 760, 350]];
+  const angles = (opt('angles', '-30,-15,-8,0,8,15,30')).split(',').map(Number);
+  await page.evaluate(() => { cap.auto(false); cap.setRot(0, 0); cap.step(1 / 60, 30); });
+  for (const [bone, X, Y] of joints) for (const a of angles) {
+    await page.evaluate(([bone, a]) => { cap.pose({ [bone]: a * Math.PI / 180 }); cap.step(1 / 60, 2); }, [bone, a]);
+    const [x, y] = await page.evaluate(([b, X, Y]) => cap.screen(b, X, Y), [bone, X, Y]);
+    const R = 60;
+    await page.screenshot({ path: path.join(out, `${bone}_${a}.png`), clip: { x: Math.max(0, x - R), y: Math.max(0, y - R), width: 2 * R, height: 2 * R } });
   }
 } else if (mode === 'side') {
   const page = await open(700, 900, 1, '&capture=1&dpr=1');

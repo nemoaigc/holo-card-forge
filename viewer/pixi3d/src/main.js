@@ -108,15 +108,17 @@ async function main() {
   card.addChild(bg);
 
   // ---- the dragon: skinned depth planes ----
-  const skel = new Skeleton(space);
+  const ctx = { mean: Object.fromEntries(meta.planes.map(x => [x.id, x.depth_mean])) };
+  const has = id => meta.planes.some(x => x.id === id);
+  const skel = new Skeleton(space, ctx, has);
   const motion = new Motion(skel, Number(Q.get('seed')) || (Math.random() * 1e9) | 0);
   const planes = [];
   const shadowMat = new Material3D({ alphaMode: 'mask', alpha: 0, doubleSided: true });
   for (const p of PLANES) {
     const m = meta.planes.find(x => x.id === p.id);
+    if (!m) continue;                  // this cache has the other plane set (rigid layers or rig segments)
     const [img, nrm, px, dp] = await Promise.all([tex(`${DIR}${p.id}.png`), tex(`${DIR}${p.id}_n.png`), pixels(`${DIR}${p.id}.png`), pixels(`${DIR}${p.id}_d.png`)]);
-    const tp = PLANES.find(x => x.id === 'torso'), tm = meta.planes.find(x => x.id === 'torso');
-    const pl = buildPlane(p, m.box, channel(px, 3), channel(dp, 0), m.depth_mean, space, skel, { z: tp.z, relief: tp.relief, mean: tm.depth_mean });
+    const pl = buildPlane(p, m.box, channel(px, 3), channel(dp, 0), space, skel, ctx);
     const geometry = new Geometry3D({ positions: Float32Array.from(pl.rest), normals: Float32Array.from(pl.nrm), uvs: pl.uvs, indices: pl.indices, dynamic: true, quantizeNormals: false });
     const isNeck = p.id === 'neck';
     // 'blend' keeps the painted edges soft (premultiplied, no alpha-test stair-steps); blended surfaces cast no
@@ -222,6 +224,7 @@ async function main() {
       setRot(x, y) { rot.x = rot.tx = x; rot.y = rot.ty = y; },
       poke: () => motion.poke(), trigger: (n, A) => motion.trigger(n, A, 1),
       auto(on) { motion.auto = on; },
+      pose(p) { motion.pose = p; },          // review: hold cutout joints at fixed angles (rad), null to release
       // screen position (CSS px) of an art-px point carried by a bone, for review close-ups
       screen(id, X, Y) {
         const b = skel.byId[id], z = b.pivot[2], k = (CAM_Z - z) / CAM_Z, M = b.world;
