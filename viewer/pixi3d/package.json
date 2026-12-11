@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "description": "PixiJS 3D multi-plane experiment (Blue-Eyes)",
   "scripts": {
-    "build": "esbuild src/main.js --bundle --format=esm --splitting --minify --target=es2022 --outdir=dist",
+    "build": "esbuild src/main.js --bundle --format=esm --splitting --minify --target=es2022 --outdir=dist && mkdir -p dist/ktx && cp node_modules/pixi.js/transcoders/ktx/libktx.js node_modules/pixi.js/transcoders/ktx/libktx.wasm dist/ktx/",
     "watch": "esbuild src/main.js --bundle --format=esm --splitting --target=es2022 --outdir=dist --watch"
   },
   "license": "MIT",

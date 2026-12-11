@@ -4,9 +4,14 @@
 // body behind the card face is only seen through the window (depth test against the face + window clip), body in
 // front of it covers the frame. So the card turns with real parallax on every frame, and the window empties as he
 // leaves (the background plane shows through).
-// Click: play; click again: replay. After the last frame he holds it with a slow breath and a drifting camera.
+// Each frame has two layers, each its own displaced mesh: the body, and what stands in front of it (arms, fists,
+// shoulder pads, a raised knee), so a turned card does not stretch a rubber sheet between an arm and the chest.
+// At rest the card shows the printed art; on play it fades into the redrawn frame 0, then the timeline runs
+// ([frame, ticks] at 12 fps; crouch frames breathe). Textures are KTX2 (UASTC → BC7/ASTC/ETC2 on the GPU) unless
+// ?png=1. Click: play; click again: replay. After the last frame he holds it with a slow breath and a drifting camera.
 import { Container3D, Geometry3D, Material3D, Mesh3D } from '@pixi/3d';
-import { Assets } from 'pixi.js';
+import { Assets, setKTXTranscoderPath } from 'pixi.js';
+import 'pixi.js/ktx2';
 import { foilBit, windowClipBit } from './holo.js';
 import { CAM_Z } from './rig.js';
 
@@ -30,7 +35,7 @@ function pixels(url) {
 }
 
 // One displaced grid over the frame's crop. z comes 16-bit in R/G of frame_KK_z.png, scaled to [zmin, zmax].
-function buildFrame(f, rgba, zpx, space) {
+function buildFrame(f, zpx, space) {
   const [x0, y0, x1, y1] = f.box, w = x1 - x0, h = y1 - y0;
   const [zmin, zmax] = f.z;
   const zAt = (x, y) => {
@@ -42,7 +47,7 @@ function buildFrame(f, rgba, zpx, space) {
   for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
     let hit = 0;
     for (let y = j * CELL; y < Math.min(h, (j + 1) * CELL) && !hit; y += 2)
-      for (let x = i * CELL; x < Math.min(w, (i + 1) * CELL); x += 2) if (rgba.d[(y * w + x) * 4 + 3] > 24) { hit = 1; break; }
+      for (let x = i * CELL; x < Math.min(w, (i + 1) * CELL); x += 2) if (zpx.d[(y * w + x) * 4 + 2] > 24) { hit = 1; break; }
     occ[j * nx + i] = hit;
   }
   const vid = new Int32Array((nx + 1) * (ny + 1)).fill(-1);
@@ -79,44 +84,80 @@ export async function runClimb(o) {
     return r.json();
   });
   const fps = meta.fps || 12;
+  const M = { ...(meta.material || {}) };
+  for (const k of ['self', 'light', 'rough', 'metal']) if (Q.has('m' + k)) M[k] = Number(Q.get('m' + k));      // tuning
+  const useKtx = meta.ktx2 && !Q.has('png');
+  if (useKtx) {
+    const base = new URL('./ktx/', import.meta.url).href;
+    setKTXTranscoderPath({ jsUrl: base + 'libktx.js', wasmUrl: base + 'libktx.wasm' });
+  }
   const body = new Container3D();
   card.addChild(body);
   const shadowMat = new Material3D({ alphaMode: 'mask', alpha: 0, doubleSided: true });
-  const frames = [];
   let texBytes = 0, verts = 0;
-  await Promise.all(meta.frames.map(async (f, k) => {
-    const name = `frame_${String(k).padStart(2, '0')}`;
-    const [tex, rgba, zpx] = await Promise.all([Assets.load(`${DIR}${name}.png`), pixels(`${DIR}${name}.png`), pixels(`${DIR}${name}_z.png`)]);
-    const geometry = buildFrame(f, rgba, zpx, space);
+  // GPU bytes per texel: block-compressed (BC7 / ASTC 4×4 / ETC2 RGBA) is 1, RGBA8 is 4
+  const bpp = useKtx ? 1 : 4;
+  const layer = async (L, name, order) => {
+    const [tex, zpx] = await Promise.all([Assets.load(`${DIR}${name}.${useKtx ? 'ktx2' : 'png'}`), pixels(`${DIR}${name}_z.png`)]);
+    const geometry = buildFrame(L, zpx, space);
     const mat = new Material3D({
-      baseColorTexture: tex, alphaMode: 'blend', doubleSided: true, roughness: Number(Q.get('rough')) || .4, metallic: .1,
-      emissive: { texture: tex, color: 0xffffff, strength: selfLight }, extraBits: [foilBit, windowClipBit],
+      baseColorTexture: tex, alphaMode: 'blend', doubleSided: true, roughness: M.rough ?? .9, metallic: M.metal ?? 0,
+      emissive: { texture: tex, color: 0xffffff, strength: M.self ?? selfLight }, extraBits: [foilBit, windowClipBit],
     });
+    const lit = M.light ?? 1;
     mat.data.foil = 0; mat.data.foilMix = [0, 0, 0, 1];
     const mesh = new Mesh3D({ geometry, material: mat, castShadow: false, receiveShadow: true });
+    mesh.position.z = order * 4e-4;            // blended sort: body, then its front layer
     const caster = new Mesh3D({ geometry, material: shadowMat, castShadow: true, receiveShadow: false });
     mesh.visible = caster.visible = false;
-    frames[k] = { f, mesh, caster, mat };
-    texBytes += rgba.w * rgba.h * 4;
+    texBytes += L.tex[0] * L.tex[1] * bpp;
     verts += geometry.positions.length / 3;
+    const set = (on, k = 1) => {
+      mesh.visible = caster.visible = on && k > .002;
+      caster.castShadow = k > .5;
+      mat.data.baseColor = [lit, lit, lit, k];
+      mat.emissive.strength = (M.self ?? selfLight) * k;
+    };
+    return { mesh, caster, mat, set };
+  };
+  const frames = await Promise.all(meta.frames.map(async (f, k) => {
+    const id = `frame_${String(k).padStart(2, '0')}`;
+    const parts = [];
+    if (f.body) parts.push(await layer(f.body, `${id}_body`, 2 * k));
+    if (f.front) parts.push(await layer(f.front, `${id}_front`, 2 * k + 1));
+    return { parts, set: (on, a) => parts.forEach(p => p.set(on, a)) };
   }));
-  for (const x of frames) body.addChild(x.caster, x.mesh);
-  clipped.push(...frames.map(x => x.mat));
+  const orig = await layer(meta.orig, 'frame_orig', -1);
+  const all = [orig, ...frames.flatMap(x => x.parts)];
+  for (const x of all) body.addChild(x.caster, x.mesh);
+  clipped.push(...all.map(x => x.mat));
   window.__verts = verts;
   window.__texMB = texBytes / 1048576;
+  window.__texFormat = useKtx ? 'ktx2' : 'png';
 
-  // timeline: ticks at fps, each frame held `hold` ticks
+  // timeline: [frame, ticks] at fps, after the fade from the printed art
+  const TL = meta.timeline;
   const start = [];
   let total = 0;
-  for (const x of frames) { start.push(total); total += x.f.hold || 1; }
+  for (const [, n] of TL) { start.push(total); total += n; }
+  const fade = meta.fade_in || 0;
+  const pant = new Set(meta.pant?.frames || []);
   const fxAt = new Map((meta.fx || []).map(e => [e.at, e]));
-  const S = { t: 0, playing: false, k: 0, shown: -1, shake: 0, flash: 0, idle: 0 };
-  const show = k => {
-    if (k === S.shown) return;
-    for (const [i, x] of frames.entries()) x.mesh.visible = x.caster.visible = i === k;
+  const S = { t: 0, playing: false, entry: -1, shown: -1, shake: 0, flash: 0, idle: 0, pant: 0 };
+  const fired = new Set();
+  const showFrame = (k, a = 1) => {
+    for (const [i, x] of frames.entries()) x.set(i === k, a);
     S.shown = k;
+  };
+  const rest = () => { orig.set(true, 1); showFrame(-1); S.shown = -1; };
+  const enter = (i) => {
+    if (i === S.entry) return;
+    S.entry = i;
+    const k = TL[i][0];
+    showFrame(k);
     const e = fxAt.get(k);
-    if (e && S.playing) {
+    if (e && S.playing && !fired.has(k)) {
+      fired.add(k);
       S.shake = Math.max(S.shake, e.shake || 0);
       S.flash = Math.max(S.flash, e.flash || 0);
       for (const [X, Y] of e.dust || []) {
@@ -125,8 +166,8 @@ export async function runClimb(o) {
       }
     }
   };
-  const play = () => { S.t = 0; S.playing = true; S.idle = 0; S.shown = -1; };
-  show(0);
+  const play = () => { S.t = 0; S.playing = true; S.idle = 0; S.entry = -1; fired.clear(); rest(); };
+  rest();
 
   // ---- input: tilt follows the pointer; click plays / replays ----
   const rot = { x: 0, y: 0, tx: 0, ty: 0 };
@@ -167,8 +208,9 @@ export async function runClimb(o) {
   }
 
   // breathing pivot: the feet of the last frame (bottom of its box), card-local
-  const last = frames[frames.length - 1].f;
-  const feetY = space.y(last.box[3]), idle = meta.idle || {};
+  const lastF = meta.frames[TL[TL.length - 1][0]].body;
+  const feetY = space.y(lastF.box[3]), idle = meta.idle || {};
+  const crouchY = space.y(meta.frames[[...pant][0] ?? 0]?.body.box[3] ?? 0);
   let seed = 9;
   const rnd = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296 - .5; };
   const prof = window.__prof = { ms: 0 };
@@ -182,23 +224,36 @@ export async function runClimb(o) {
     card.rotation.set(rot.x * DEG, rot.y * DEG, 0);
     if (S.playing) {
       S.t += dt;
-      const tick = Math.floor(S.t * fps);
-      let i = 0;
-      while (i + 1 < frames.length && start[i + 1] <= tick) i++;
-      show(i);
-      if (tick >= total) { S.playing = false; S.idle = 0; if (Q.has('loop')) setTimeout(play, 300); }
-    } else if (S.shown === frames.length - 1) S.idle += dt;
+      if (S.t < fade) {
+        const u = S.t / fade, k2 = u * u * (3 - 2 * u);
+        orig.set(true, 1 - k2);
+        showFrame(TL[0][0], k2);
+      } else {
+        orig.set(false);
+        const tick = Math.floor((S.t - fade) * fps);
+        let i = 0;
+        while (i + 1 < TL.length && start[i + 1] <= tick) i++;
+        enter(i);
+        if (tick >= total) { S.playing = false; S.idle = 0; if (Q.has('loop')) setTimeout(play, 300); }
+      }
+    } else if (S.shown === TL[TL.length - 1][0]) S.idle += dt;
+    // crouching (pant frames) he breathes hard; after the climb a slow breath
+    S.pant += dt;
     // after the climb: a slow breath about the feet and a drifting camera (no extra drawings)
-    const br = S.shown === frames.length - 1 ? Math.min(1, S.idle / .6) : 0;
-    const ph = S.idle * 2 * Math.PI / (idle.period || 2.6);
-    const sy = 1 + br * (idle.breath ?? .012) * Math.sin(ph), sx = 1 + br * (idle.breath ?? .012) * .45 * Math.sin(ph);
+    const last = TL[TL.length - 1][0];
+    const br = S.shown === last && !S.playing ? Math.min(1, S.idle / .6) : 0;
+    const hard = S.playing && pant.has(S.shown) ? 1 : 0;
+    const ph = br ? S.idle * 2 * Math.PI / (idle.period || 2.6) : S.pant * 2 * Math.PI / .9;
+    const amp = br * (idle.breath ?? .012) + hard * (meta.pant?.breath ?? .015);
+    const sy = 1 + amp * Math.sin(ph), sx = 1 + amp * .45 * Math.sin(ph);
+    const fy = hard ? crouchY : feetY;
     body.scale.set(sx, sy, 1);
-    body.position.y = feetY * (1 - sy);
+    body.position.y = fy * (1 - sy);
     S.shake *= Math.exp(-dt * 7);
     S.flash *= Math.exp(-dt * 2.5);
     const sh = S.shake;
     card.position.set(rnd() * .02 * sh, rnd() * .02 * sh, 0);
-    const climbing = S.playing ? Math.min(1, S.t * fps / Math.max(1, start[Math.min(frames.length - 1, 8)])) : 0;
+    const climbing = S.playing ? Math.min(1, Math.max(0, S.t - fade) * fps / Math.max(1, start[Math.min(TL.length - 1, 10)])) : 0;
     if (bgMat.emissive) bgMat.emissive.strength = .5 + S.flash * 1.4 + (S.playing ? .35 * Math.sin(Math.PI * climbing) : 0);
     bloom.intensity = .7 + S.flash * .5;
     const drift = br * (idle.cam ?? 1);
@@ -213,8 +268,8 @@ export async function runClimb(o) {
 
   if (CAPTURE) {
     window.cap = {
-      S, rot, total, fps, start,
-      play, show: k => { S.playing = false; show(k); },
+      S, rot, total, fps, start, fade,
+      play, show: k => { S.playing = false; orig.set(k < 0); showFrame(k); }, rest,
       step(dt, n = 1) { for (let i = 0; i < n; i++) frame(dt, 0); app.render(); },
       setRot(x, y) { rot.x = rot.tx = x; rot.y = rot.ty = y; },
     };

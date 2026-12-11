@@ -37,17 +37,22 @@ python3 pipeline/serve.py --port 8798                  # http://127.0.0.1:8798/v
 
 ## 爬出帧（`?mode=climb`）
 
-巨神兵"从卡里爬出来"的帧动画：每帧是一张整体画（窗内剩下的身体和越出卡框的部分是同一张），配一张深度图，在 3D 里按深度推出远近。窗内身体在卡面之后，被卡框按深度遮住；越出窗口的部分在卡面之前。点击播放，再点重播；播完停在最后一帧，整体呼吸缩放加镜头微动。
+巨神兵"从卡里爬出来"的帧动画：每帧是一张整体画（窗内剩下的身体和越出卡框的部分是同一张），配深度图，在 3D 里按深度推出远近。每帧分身体层和前景层（手臂、拳、肩甲），各一张位移网格。静止时是原卡，点击后淡入重画的第 0 帧再按时间线播放（[帧, 拍数]，12fps），再点重播。
 
 ```sh
-python3 pipeline/climb_frames.py prep   obelisk-the-tormentor        # 画布、替身卡、首帧（原画像素）、末帧（召唤态全身图）
-python3 pipeline/climb_frames.py gen    obelisk-the-tormentor 1-12   # NB3：上一帧 + 卡 + 末帧 → 下一帧（逐帧，依赖上一帧的 matte）
-python3 pipeline/climb_frames.py matte  obelisk-the-tormentor 1-12   # 对齐、抠像、色阶对齐原画、静止区沿用上一帧像素
-python3 pipeline/climb_frames.py depth  obelisk-the-tormentor 1-13   # NB3 深度（现有 DEPTH 提示词）
-python3 pipeline/climb_frames.py export obelisk-the-tormentor        # 深度归一 + 时间平滑 → z 场、裁切、climb.json、review/climb_frames.jpg
+python3 pipeline/climb_frames.py prep    obelisk-the-tormentor        # 画布、替身卡、原卡首帧
+python3 pipeline/climb_frames.py sheet   obelisk-the-tormentor        # NB3：体型设定图（站 + 蹲）
+python3 pipeline/climb_frames.py base    obelisk-the-tormentor        # NB3：原卡重画成基准第 0 帧；再 matte 0
+python3 pipeline/climb_frames.py gen     obelisk-the-tormentor 1-16   # NB3：每帧从基准第 0 帧出发（设定图 + 上一帧姿势参考）
+python3 pipeline/climb_frames.py gen     obelisk-the-tormentor 15 --bridge 14,16   # 补帧：以前一帧为底
+python3 pipeline/climb_frames.py matte   obelisk-the-tormentor 0-16
+python3 pipeline/climb_frames.py depth   obelisk-the-tormentor 1-8    # NB3：8 帧一张深度拼板
+python3 pipeline/climb_frames.py fix     obelisk-the-tormentor        # 按 climb.rescale 把偏大/偏小的帧缩回固定体型
+python3 pipeline/climb_frames.py measure obelisk-the-tormentor        # 每帧头宽/肩宽 → review/climb_r2_build.png
+python3 pipeline/climb_frames.py export  obelisk-the-tormentor        # 分层、z 场、KTX2（需 basisu）、climb.json、帧表
 ```
 
-配置在 `cards/pixi3d/<slug>.json` 的 `climb`：画布、每帧提示、`hold`（每帧停几拍，12fps）、`z`（每帧身体平面的上下 z）、`fx`（震动、尘、窗光）、`idle`。
+配置在 `cards/pixi3d/<slug>.json` 的 `climb`。贴图默认 KTX2（转码器在 `dist/ktx/`，`npm run build` 复制），`?png=1` 用 PNG。
 预览：`http://127.0.0.1:8801/viewer/pixi3d/#obelisk-the-tormentor?mode=climb`。评审：`node viewer/pixi3d/tools/climb_capture.mjs video|stills|perf`。
 
 ## 加一张新卡

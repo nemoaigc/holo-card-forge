@@ -32,7 +32,7 @@ if (mode === 'video') {
   const out = args[1], fps = Number(opt('fps', 30)), dpr = Number(opt('dpr', 1)), tilt = flag('tilt');
   mkdirSync(out, { recursive: true });
   const page = await open(Number(opt('w', 720)), Number(opt('h', 960)), dpr, `&capture=1&dpr=${dpr}`);
-  const total = await page.evaluate(() => cap.total / cap.fps);
+  const total = await page.evaluate(() => cap.fade + cap.total / cap.fps);
   const secs = .4 + total + 2.5, n = Math.round(secs * fps), sub = Math.max(1, Math.round(60 / fps));
   for (let f = 0; f < n; f++) {
     const t = f / fps;
@@ -66,8 +66,8 @@ if (mode === 'video') {
     }));
     r.sort((a, b) => a - b);
     const mean = r.reduce((s, x) => s + x, 0) / r.length;
-    const info = await page.evaluate(() => [document.body.dataset.renderer, window.__prof.ms.toFixed(2), window.__verts, window.__texMB.toFixed(1)]);
-    console.log(`${label}: ${(1000 / mean).toFixed(1)} fps, p95 ${r[Math.floor(r.length * .95)].toFixed(1)} ms, renderer ${info[0]}, JS ${info[1]} ms/frame, ${info[2]} verts, frame textures ${info[3]} MB`);
+    const info = await page.evaluate(() => [document.body.dataset.renderer, window.__prof.ms.toFixed(2), window.__verts, window.__texMB.toFixed(1) + ' MB ' + window.__texFormat]);
+    console.log(`${label}: ${(1000 / mean).toFixed(1)} fps, p95 ${r[Math.floor(r.length * .95)].toFixed(1)} ms, renderer ${info[0]}, JS ${info[1]} ms/frame, ${info[2]} verts, frame textures ${info[3]}`);
     await page.close();
   }
 }
