@@ -182,6 +182,9 @@ async function main() {
       mat.data.eyeColor = [...eyeColor, (y1 - y0) / (x1 - x0)];
     }
     const mesh = new Mesh3D({ geometry, material: mat, castShadow: false, receiveShadow: true });
+    // blended meshes sort back to front by origin, and every plane's origin is the card's: with overlays the tie
+    // must resolve in stack order (base, its overlay, next base …), so each plane's origin steps forward a hair
+    if (V.summon_overlays) { mesh.position.z = planes.length * 5e-4; caster.position.z = mesh.position.z; }
     card.addChild(mesh);
     planes.push({ p, pl, geometry, mat, mesh, caster });
   }
