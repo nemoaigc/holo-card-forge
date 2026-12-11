@@ -210,6 +210,36 @@ def bridge(slug, k, a, b, client=None, dry=False):
     print(f"bridge {k}: raw_{k:02d}.png")
 
 
+def gen_bulk(slug, k, bulk, prev, client=None, dry=False):
+    """r3 generation for the rise and the final stand: image 1 = base frame 0 (canvas and style), image 2 = build
+    sheet, image 3 = frame `bulk` (the body bulk to match: the crouch for the stand, the new stand for the rise),
+    image 4 = frame `prev` (pose continuity only)."""
+    cfg, cv = setup(slug)
+    L, out = paths(slug)
+    img = work_image(over(cv.proxy(), load(out / "f00.png")), cv)
+    refimg = lambda j: work_image(over(cv.proxy(), load(out / f"f{j:02d}.png")), cv)
+    bimg, pimg = refimg(bulk), refimg(prev)
+    bimg.thumbnail((1000, 1250))
+    pimg.thumbnail((1000, 1250))
+    prompt = cfg["r3_prompt"].format(step=cfg["steps"][k - 1], style=cfg["style"], bulk=cfg["r3_bulk"][str(k)])
+    if dry:
+        print(prompt)
+        return
+    sheet, _ = refs_for(slug, out)
+    raw = nb3_client(client).generate("climb", img, JOBS / slug, prompt=prompt, label=f"climb_r3:{k}", refs=(sheet, bimg, pimg))
+    raw.convert("RGB").save(out / f"raw_{k:02d}.png")
+    print(f"gen {k} (bulk {bulk}, prev {prev}): raw_{k:02d}.png")
+
+
+def in_front(fr, cv, y0=1150, y1=1600, need=.04):
+    """r2 failure check: a frame meant to stand in front of the card must have legs over the lower card (art y
+    y0..y1), not end at the window's bottom edge."""
+    a = fr[..., 3] > 128
+    (_, ry0), (_, ry1) = cv.px(0, y0), cv.px(0, y1)
+    share = float(a[ry0:ry1].mean())
+    return share >= need, round(share, 4)
+
+
 def gen(slug, k, client=None, dry=False):
     """Frame k always starts from the base frame 0 (image 1: canvas, card and style), with the build sheet
     (image 2) and the previous frame for pose continuity only (image 3). No frame is an edit of another frame,
@@ -404,10 +434,11 @@ def do_matte(slug, k):
     f0, ref = print_ref(slug, cv)
     fr = unify_frame(fr, f0, ref, cfg.get("descreen", 1.0))
     still = 0.
-    if k > 0:
+    if k > 0 and (out / f"f{k - 1:02d}.png").exists():
         fr, still = lock_static(fr, load(out / f"f{k - 1:02d}.png"))
     save_rgba(fr, out / f"f{k:02d}.png")
     info["coverage"] = round(float((fr[..., 3] > 128).mean()), 4)
+    info["legs_over_lower_card"] = in_front(fr, cv)[1]
     info["locked_share"] = round(still, 3)
     log = out / "matte.json"
     d = json.loads(log.read_text()) if log.exists() else {}
@@ -721,6 +752,78 @@ def fix(slug):
         print(f"fix {k}: ×{sc} at ({ax}, {ay})" + (f" easing out by {R} px" if R else ""))
 
 
+# ---------------------------------------------------------------- bulk check (stand vs crouch)
+def snap_edge(fr, y, x, r=22):
+    """Nearest silhouette or ink-outline boundary to x on row y (within ±r px): the transparent edge if there
+    is one, else the darkest pixel (the outline between two body parts)."""
+    row = fr[y, max(0, x - r):x + r + 1]
+    a = row[:, 3]
+    x0 = max(0, x - r)
+    t = np.nonzero(a < 128)[0]
+    if len(t):
+        return int(x0 + t[np.argmin(np.abs(t + x0 - x))])
+    lum = row[:, 0] * .299 + row[:, 1] * .587 + row[:, 2] * .114
+    lum = np.convolve(lum, np.ones(3) / 3, mode="same")
+    return int(x0 + np.argmin(lum))
+
+
+def bulk(slug):
+    """Part widths (upper arm, forearm guard, thigh, shin, waist) on the stand vs the crouch, from measuring
+    lines in the config (climb.bulk: frame → part → [y, x_left, x_right] canvas px, ends snapped to the
+    silhouette or outline). Widths are compared after the head-scale normalisation of the two frames."""
+    cfg, cv = setup(slug)
+    L, out = paths(slug)
+    spec = cfg["bulk"]
+    rows = {r["frame"]: r for r in json.loads((out / "measure.json").read_text())}
+    res = {}
+    for k, parts in spec["lines"].items():
+        fr = load(out / f"f{int(k):02d}.png")
+        res[k] = {}
+        for part, (y, xl, xr) in parts.items():
+            l, r = snap_edge(fr, y, xl), snap_edge(fr, y, xr)
+            res[k][part] = {"y": y, "l": l, "r": r, "px": r - l}
+    a, b = spec["compare"]
+    table = []
+    ha, hb = rows[int(a)]["head_width_px"], rows[int(b)]["head_width_px"]
+    for part in res[a]:
+        wa, wb = res[a][part]["px"], res[b][part]["px"]
+        table.append({"part": part, "crouch_px": wa, "stand_px": wb, "diff": round(wb / wa - 1, 3),
+                      "diff_head_normalised": round((wb / hb) / (wa / ha) - 1, 3)})
+    (out / "bulk.json").write_text(json.dumps({"lines": res, "table": table, "head": [ha, hb]}, indent=1))
+    # picture: both frames with their measuring lines, and the table
+    bg = np.full((cv.H, cv.W, 3), 245, np.float32)
+    tiles = []
+    for k in (a, b):
+        im = Image.fromarray(np.clip(over(bg, load(out / f"f{int(k):02d}.png")), 0, 255).astype(np.uint8))
+        d = ImageDraw.Draw(im)
+        for part, m in res[k].items():
+            d.line([m["l"], m["y"], m["r"], m["y"]], fill=(230, 40, 30), width=7)
+            d.text((m["r"] + 10, m["y"] - 10), part, fill=(230, 40, 30))
+        x0, y0, x1, y1 = bbox(np.asarray(load(out / f"f{int(k):02d}.png")[..., 3]))
+        tiles.append(im.crop((x0, y0, x1, y1)))
+    H = 900
+    tiles = [t.resize((round(t.width * H / t.height), H)) for t in tiles]
+    W = sum(t.width for t in tiles) + 40 + 520
+    S = Image.new("RGB", (W, H + 40), (255, 255, 255))
+    d = ImageDraw.Draw(S)
+    x = 10
+    for t, lab in zip(tiles, (f"crouch (frame {a})", f"stand (frame {b})")):
+        S.paste(t, (x, 30))
+        d.text((x, 8), lab, fill=(0, 0, 0))
+        x += t.width + 20
+    d.text((x, 30), "part        crouch  stand   diff   diff/head", fill=(0, 0, 0))
+    for i, r in enumerate(table):
+        ok = abs(r["diff"]) <= .08
+        d.text((x, 54 + 22 * i), f"{r['part']:<11} {r['crouch_px']:>5}  {r['stand_px']:>5}  {r['diff'] * 100:+5.1f}%  {r['diff_head_normalised'] * 100:+5.1f}%",
+               fill=(20, 120, 40) if ok else (200, 30, 30))
+    d.text((x, 54 + 22 * len(table) + 14), f"head width: crouch {ha}px, stand {hb}px", fill=(80, 80, 80))
+    d.text((x, 54 + 22 * len(table) + 36), "lines: canvas px; ends snapped to outline", fill=(80, 80, 80))
+    S.save(JOBS / slug / "review" / "climb_r3_bulk.jpg", quality=90)
+    for r in table:
+        print(r)
+    return table
+
+
 # ---------------------------------------------------------------- depth
 def bbox(alpha, pad=8):
     ys, xs = np.nonzero(alpha > 8)
@@ -1013,11 +1116,12 @@ def _bg_canvas(slug, cv):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("stage", choices=("prep", "sheet", "base", "gen", "matte", "depth", "measure", "fix", "export"))
+    ap.add_argument("stage", choices=("prep", "sheet", "base", "gen", "matte", "depth", "measure", "fix", "bulk", "export"))
     ap.add_argument("slug")
     ap.add_argument("frames", nargs="?", help="frame numbers: 3 or 1-5 or 1,4,7")
     ap.add_argument("--dry", action="store_true", help="no NB3 call")
     ap.add_argument("--bridge", help="gen as an in-between of frames A,B (image 1 = frame A)")
+    ap.add_argument("--bulk", help="r3 gen: BULK,PREV frame numbers (body bulk reference, previous frame)")
     args = ap.parse_args()
     ks = []
     for part in (args.frames or "").split(","):
@@ -1036,6 +1140,8 @@ def main():
         measure(args.slug)
     elif args.stage == "fix":
         fix(args.slug)
+    elif args.stage == "bulk":
+        bulk(args.slug)
     elif args.stage == "depth":
         depth(args.slug, ks, dry=args.dry)
     elif args.stage == "export":
@@ -1043,6 +1149,7 @@ def main():
     else:
         for k in ks:
             {"gen": lambda: bridge(args.slug, k, *map(int, args.bridge.split(",")), dry=args.dry) if args.bridge
+                    else gen_bulk(args.slug, k, *map(int, args.bulk.split(",")), dry=args.dry) if args.bulk
                     else gen(args.slug, k, dry=args.dry), "matte": lambda: do_matte(args.slug, k),
              }[args.stage]()
 

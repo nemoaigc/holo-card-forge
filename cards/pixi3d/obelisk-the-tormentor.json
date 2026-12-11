@@ -127,7 +127,10 @@
    "The same low crouch, panting: chest heaving and shoulders raised by a deep breath, head slightly lifted, fists still on the ground.",
    "Still crouching, he lifts his head and glares at the viewer, the right fist (image right) pushing against the ground, gathering himself to rise.",
    "Halfway up from the crouch of image 1 toward the standing pose of image 3, slow and heavy: knees still clearly bent, hips higher than in image 1, back bent forward, head low and forward, heavy arms hanging in front of the knees, shoulders slumped. Feet stay planted where they are in image 1, in front of the card. Not yet upright.",
-   "Fully upright, standing tall in front of the card exactly like the standing figure on the left of image 2, head raised, fists down by his sides, feet at the bottom of the canvas below the card."
+   "Rising slowly out of the crouch: both huge hands pressed on his knees, pushing; knees still deeply bent, back bent forward, head forward and low, heavy and tired.",
+   "Pushing on his knees he lifts his upper body: chest coming up, back halfway straightened, hands sliding up the thighs, knees still bent, head up.",
+   "Knees half straightened, upper body almost upright, hands off the thighs and hanging heavy by his sides, shoulders still slightly slumped, about to stand.",
+   "Standing fully upright in front of the card, facing the viewer, head raised, fists down by his sides, feet planted wide at the bottom of the canvas below the card, exactly as massive as the crouching giant of image 3."
   ],
   "fps": 12,
   "fade_in": 0.5,
@@ -271,8 +274,16 @@
     "bottom": 0.38
    },
    {
+    "top": 0.42,
+    "bottom": 0.4
+   },
+   {
     "top": 0.44,
-    "bottom": 0.41
+    "bottom": 0.42
+   },
+   {
+    "top": 0.47,
+    "bottom": 0.45
    },
    {
     "top": 0.5,
@@ -285,9 +296,117 @@
   "pin_px": 95,
   "below_px": 70,
   "tex_scale": 0.85,
-  "rescale": {"3": {"s": 0.866, "at": [483, 267], "R": 430}, "4": {"s": 0.879, "at": [483, 267], "R": 430}, "5": {"s": 0.836, "at": [958, 560]}, "6": {"s": 0.78, "at": [479, 976]}, "7": {"s": 0.78, "at": [479, 976]}, "8": {"s": 0.78, "at": [479, 976]}, "9": {"s": 0.78, "at": [479, 976]}, "10": {"s": 0.769, "at": [479, 976]}, "11": {"s": 0.758, "at": [479, 976]}, "12": {"s": 0.946, "at": [493, 1472]}, "15": {"s": 0.908, "at": [493, 1473]}, "16": {"s": 1.042, "at": [474, 1732]}},
-  "measure": {"head": [420, 40, 550, 200], "head_w0": 130, "shoulder_dy": [150, 175, 200, 225]},
-  "layers": {"radius": 180, "thresh": 0.07, "min_area": 2500, "gap": 0.04, "column": 1.3, "column_down": 2.6},
+  "rescale": {
+   "3": {
+    "s": 0.866,
+    "at": [
+     483,
+     267
+    ],
+    "R": 430
+   },
+   "4": {
+    "s": 0.879,
+    "at": [
+     483,
+     267
+    ],
+    "R": 430
+   },
+   "5": {
+    "s": 0.836,
+    "at": [
+     958,
+     560
+    ]
+   },
+   "6": {
+    "s": 0.78,
+    "at": [
+     479,
+     976
+    ]
+   },
+   "7": {
+    "s": 0.78,
+    "at": [
+     479,
+     976
+    ]
+   },
+   "8": {
+    "s": 0.78,
+    "at": [
+     479,
+     976
+    ]
+   },
+   "9": {
+    "s": 0.78,
+    "at": [
+     479,
+     976
+    ]
+   },
+   "10": {
+    "s": 0.769,
+    "at": [
+     479,
+     976
+    ]
+   },
+   "11": {
+    "s": 0.758,
+    "at": [
+     479,
+     976
+    ]
+   },
+   "12": {
+    "s": 0.946,
+    "at": [
+     493,
+     1472
+    ]
+   },
+   "15": {
+    "s": 0.908,
+    "at": [
+     493,
+     1473
+    ]
+   },
+   "16": {
+    "s": 1.042,
+    "at": [
+     474,
+     1732
+    ]
+   }
+  },
+  "measure": {
+   "head": [
+    420,
+    40,
+    550,
+    200
+   ],
+   "head_w0": 130,
+   "shoulder_dy": [
+    150,
+    175,
+    200,
+    225
+   ]
+  },
+  "layers": {
+   "radius": 180,
+   "thresh": 0.07,
+   "min_area": 2500,
+   "gap": 0.04,
+   "column": 1.3,
+   "column_down": 2.6
+  },
   "fx": [
    {
     "at": 2,
@@ -386,13 +505,25 @@
    ],
    "breath": 0.015
   },
-  "material": {"self": 0.75, "light": 0.2, "rough": 1, "metal": 0},
+  "material": {
+   "self": 0.75,
+   "light": 0.2,
+   "rough": 1,
+   "metal": 0
+  },
   "idle": {
    "period": 2.6,
    "breath": 0.012,
    "cam": 1
   },
-  "bridge_prompt": "Image 1 is a frame of a hand-drawn animation in which the colossal armoured giant Obelisk the Tormentor has climbed out of his trading card (the flat orange slab with the magenta opening) and is about to stand up in front of it. Image 3 is a later frame of the same animation. Image 2 is his build sheet: he keeps exactly this massive build and size, the same shoulder width, chest, arm thickness and head size. Draw the in-between frame, keeping the canvas, the camera, the slab and its opening exactly where they are and drawing as {style}, matching image 1: {step} The whole giant stays in front of the card, over the slab; the opening stays empty flat magenta. Every empty area stays flat pure magenta (#FF00FF) and the slab flat orange: no scenery, no shadows on them, no glow, dust, motion lines or text."
+  "bridge_prompt": "Image 1 is a frame of a hand-drawn animation in which the colossal armoured giant Obelisk the Tormentor has climbed out of his trading card (the flat orange slab with the magenta opening) and is about to stand up in front of it. Image 3 is a later frame of the same animation. Image 2 is his build sheet: he keeps exactly this massive build and size, the same shoulder width, chest, arm thickness and head size. Draw the in-between frame, keeping the canvas, the camera, the slab and its opening exactly where they are and drawing as {style}, matching image 1: {step} The whole giant stays in front of the card, over the slab; the opening stays empty flat magenta. Every empty area stays flat pure magenta (#FF00FF) and the slab flat orange: no scenery, no shadows on them, no glow, dust, motion lines or text.",
+  "r3_prompt": "Image 1 is the first frame of a hand-drawn animation in which the colossal blue armoured giant Obelisk the Tormentor has climbed out of his trading card toward the viewer. The card is the flat orange slab; the rectangle inside it is the card's art window, an opening shown as flat magenta, and everything around the card is flat magenta too. Image 1 fixes the canvas, the camera, the slab with its opening and the drawing style: {style}. Image 2 is his build sheet. Image 3 fixes his body bulk: {bulk} Keep exactly that bulk: the same huge shoulder pads, the same thick chest and belly, the same upper arm, forearm, thigh and calf thickness and the same head size; never thinner, slimmer or smaller. Image 4 is the previous frame, for continuity of the pose and position only; draw in the style of image 1. Draw this frame: {step} He is entirely in front of the card: his whole body, both legs and both feet are drawn over the slab, his feet below the card at the bottom of the canvas. He is NOT inside the opening; wherever the opening shows behind him it is empty flat magenta. Every empty area stays flat pure magenta (#FF00FF) and the slab flat orange: no scenery, no shadows on them, no glow, dust, motion lines or text.",
+  "r3_bulk": {
+   "19": "image 3 is the same giant crouching in front of the card; stand him up with exactly this massive build (do not make him leaner when he stands).",
+   "16": "image 3 is the same giant standing at the end of this animation; he has exactly this build.",
+   "17": "image 3 is the same giant standing at the end of this animation; he has exactly this build.",
+   "18": "image 3 is the same giant standing at the end of this animation; he has exactly this build."
+  }
  },
  "viewer": {
   "motion": "giant",
