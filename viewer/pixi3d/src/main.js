@@ -66,6 +66,9 @@ async function main() {
   configureRig(V);
   if (V.title) document.title = `${V.title} · PixiJS 3D`;
   document.querySelector('.bar a')?.setAttribute('href', `../#${SLUG}`);
+  // ?window=0: the old art_rect cut (review only: what the card looked like before the window was detected)
+  const OLDWIN = Q.get('window') === '0' && meta.window;
+  if (OLDWIN) { delete meta.window; delete meta.bg_box; }
   const space = makeSpace(meta);
   const dpr = Number(Q.get('dpr')) || Math.min(2, devicePixelRatio || 1);
   const app = new Application();
@@ -105,14 +108,15 @@ async function main() {
   const finishOn = (Q.get('finish') || 'secret') === 'secret';
 
   // ---- card face (frame + text) with the art window cut out, recessed window box, background ----
-  const [faceT, fxT, bgT, bgNT] = await Promise.all(['face.png', '../fx.png', '../background.png', 'bg_n.png'].map(f => tex(DIR + f)));
+  const [faceT, fxT, bgT, bgNT] = await Promise.all([OLDWIN ? 'face_artrect.png' : 'face.png', '../fx.png', meta.window ? 'bg.png' : '../background.png', 'bg_n.png'].map(f => tex(DIR + f)));
   const faceMat = new Material3D({ baseColorTexture: faceT, alphaMode: 'mask', roughness: .42, metallic: .35, extraBits: [foilBit] });
   faceMat.textures.foilMask = fxT;
   faceMat.data.foilMix = [1, 1, .35, space.H / CARD_W];
   const face = new Mesh3D({ geometry: new PlaneGeometry({ width: CARD_W, height: space.H, flipV: true }), material: faceMat, castShadow: false });
   card.addChild(face);
 
-  const [aL, aT, aW, aH] = space.artRect, cx = aL + aW / 2, cy = aT - aH / 2;
+  const [aL, aT, aW, aH] = space.win, cx = aL + aW / 2, cy = aT - aH / 2;
+  const [bL, bT, bW, bH] = space.bgRect;
   const wallMat = new Material3D({ baseColor: 0x2a2a36, roughness: .85, metallic: 0, extraBits: [windowClipBit] });
   const clippedExtra = [];
   const wall = (w, h, pos, rot) => card.addChild(new Mesh3D({ geometry: new PlaneGeometry({ width: w, height: h }), material: wallMat, position: pos, rotation: rot, castShadow: false }));
@@ -136,8 +140,8 @@ async function main() {
     wall(aW, D, { x: cx, y: aT - aH, z: -D / 2 }, { x: -Math.PI / 2, y: 0, z: 0 });
   }
   const bgMat = new Material3D({ baseColorTexture: bgT, normalTexture: bgNT, roughness: .75, emissive: { texture: bgT, color: 0xffffff, strength: .5 }, extraBits: [foilBit, windowClipBit] });
-  bgMat.data.foilMix = [.34, .33, .33, aH / aW];
-  const bg = new Mesh3D({ geometry: new PlaneGeometry({ width: aW, height: aH, flipV: true }), material: bgMat, position: { x: cx, y: cy, z: -D }, castShadow: false });
+  bgMat.data.foilMix = [.34, .33, .33, bH / bW];
+  const bg = new Mesh3D({ geometry: new PlaneGeometry({ width: bW, height: bH, flipV: true }), material: bgMat, position: { x: bL + bW / 2, y: bT - bH / 2, z: -D }, castShadow: false });
   card.addChild(bg);
 
   // ---- the dragon: skinned depth planes ----
@@ -189,6 +193,7 @@ async function main() {
     planes.push({ p, pl, geometry, mat, mesh, caster });
   }
   window.__verts = planes.reduce((n, x) => n + x.pl.count, 0);
+  if (Q.has('nomonster')) for (const x of planes) x.mesh.visible = x.caster.visible = false;   // review: the empty window
   const eyeMats = planes.filter(x => x.p.id === eyePlane || x.p.over === eyePlane).map(x => x.mat);
   const clipped = [wallMat, bgMat, ...clippedExtra, ...planes.map(x => x.mat)];
   const clipWin = [aL, aT, aL + aW, aT - aH];
