@@ -1,7 +1,7 @@
 // PixiJS 3D experiment: a monster as lit, shadow-casting depth planes leaning out of a recessed art window.
 // The card comes from #slug or ?card=slug (default Blue-Eyes); its rig, plane stack and behaviour kit from
 // cards/pixi3d/<slug>.json (viewer section).
-// ?finish=common|secret  ?seed=n  ?renderer=webgl|webgpu  ?spine=1 (local Spine data only)  ?capture=1  ?pose=rx,ry
+// ?finish=common|secret  ?seed=n  ?renderer=webgl|webgpu  ?spine=1 (local Spine data only)  ?capture=1  ?pose=rx,ry  ?relit=0
 import { Container3D, DirectionalLight, Geometry3D, Material3D, Mesh3D, PlaneGeometry, View3D } from '@pixi/3d';
 import { BloomEffect } from '@pixi/3d/extras';
 import { Application, Assets, Texture } from 'pixi.js';
@@ -114,11 +114,27 @@ async function main() {
 
   const [aL, aT, aW, aH] = space.artRect, cx = aL + aW / 2, cy = aT - aH / 2;
   const wallMat = new Material3D({ baseColor: 0x2a2a36, roughness: .85, metallic: 0, extraBits: [windowClipBit] });
+  const clippedExtra = [];
   const wall = (w, h, pos, rot) => card.addChild(new Mesh3D({ geometry: new PlaneGeometry({ width: w, height: h }), material: wallMat, position: pos, rotation: rot, castShadow: false }));
-  wall(D, aH, { x: aL, y: cy, z: -D / 2 }, { x: 0, y: Math.PI / 2, z: 0 });
-  wall(D, aH, { x: aL + aW, y: cy, z: -D / 2 }, { x: 0, y: -Math.PI / 2, z: 0 });
-  wall(aW, D, { x: cx, y: aT, z: -D / 2 }, { x: Math.PI / 2, y: 0, z: 0 });
-  wall(aW, D, { x: cx, y: aT - aH, z: -D / 2 }, { x: -Math.PI / 2, y: 0, z: 0 });
+  if (V.window_walls === 'background') {
+    // walls continue the background's own edge pixels toward the card face, so a wall seen at an angle (low camera,
+    // yaw) reads as the scene, not as a dark bar
+    const wallBg = new Material3D({ baseColorTexture: bgT, roughness: .8, doubleSided: true, emissive: { texture: bgT, color: 0xffffff, strength: .5 }, extraBits: [windowClipBit] });
+    const e = .015, B = aT - aH, R = aL + aW;
+    const quad = (P, UV, n) => card.addChild(new Mesh3D({ castShadow: false, material: wallBg, geometry: new Geometry3D({
+      positions: Float32Array.from(P.flat()), normals: Float32Array.from([n, n, n, n].flat()), uvs: Float32Array.from(UV.flat()),
+      indices: new Uint32Array([0, 1, 2, 0, 2, 3]) }) }));
+    quad([[aL, aT, 0], [aL, aT, -D], [aL, B, -D], [aL, B, 0]], [[e, 0], [0, 0], [0, 1], [e, 1]], [1, 0, 0]);
+    quad([[R, aT, 0], [R, B, 0], [R, B, -D], [R, aT, -D]], [[1 - e, 0], [1 - e, 1], [1, 1], [1, 0]], [-1, 0, 0]);
+    quad([[aL, aT, 0], [R, aT, 0], [R, aT, -D], [aL, aT, -D]], [[0, e], [1, e], [1, 0], [0, 0]], [0, -1, 0]);
+    quad([[aL, B, 0], [aL, B, -D], [R, B, -D], [R, B, 0]], [[0, 1 - e], [0, 1], [1, 1], [1, 1 - e]], [0, 1, 0]);
+    clippedExtra.push(wallBg);
+  } else {
+    wall(D, aH, { x: aL, y: cy, z: -D / 2 }, { x: 0, y: Math.PI / 2, z: 0 });
+    wall(D, aH, { x: aL + aW, y: cy, z: -D / 2 }, { x: 0, y: -Math.PI / 2, z: 0 });
+    wall(aW, D, { x: cx, y: aT, z: -D / 2 }, { x: Math.PI / 2, y: 0, z: 0 });
+    wall(aW, D, { x: cx, y: aT - aH, z: -D / 2 }, { x: -Math.PI / 2, y: 0, z: 0 });
+  }
   const bgMat = new Material3D({ baseColorTexture: bgT, normalTexture: bgNT, roughness: .75, emissive: { texture: bgT, color: 0xffffff, strength: .5 }, extraBits: [foilBit, windowClipBit] });
   bgMat.data.foilMix = [.34, .33, .33, aH / aW];
   const bg = new Mesh3D({ geometry: new PlaneGeometry({ width: aW, height: aH, flipV: true }), material: bgMat, position: { x: cx, y: cy, z: -D }, castShadow: false });
@@ -149,7 +165,7 @@ async function main() {
     const [img, nrm, px, dp] = await Promise.all([tex(`${DIR}${p.id}.png`), tex(`${DIR}${p.id}_n.png`), pixels(`${DIR}${p.id}.png`), pixels(`${DIR}${p.id}_d.png`)]);
     const pl = buildPlane(p, m.box, channel(px, 3), channel(dp, 0), space, skel, ctx);
     const geometry = new Geometry3D({ positions: Float32Array.from(pl.rest), normals: Float32Array.from(pl.nrm), uvs: pl.uvs, indices: pl.indices, dynamic: true, quantizeNormals: false });
-    const isNeck = p.id === eyePlane;
+    const isNeck = p.id === eyePlane || p.over === eyePlane;   // an overlay on the eye plane glows too
     // 'blend' keeps the painted edges soft (premultiplied, no alpha-test stair-steps); blended surfaces cast no
     // shadow, so an invisible 'mask' twin on the same geometry casts it (the shadow pass ignores textures anyway)
     const mat = new Material3D({
@@ -157,8 +173,8 @@ async function main() {
       roughness: p.rough, metallic: .1, emissive: { texture: img, color: 0xffffff, strength: DRAGON_SELF },
       extraBits: isNeck ? [foilBit, windowClipBit, eyeBit] : [foilBit, windowClipBit],
     });
-    const caster = new Mesh3D({ geometry, material: shadowMat, castShadow: true, receiveShadow: false });
-    card.addChild(caster);
+    const caster = new Mesh3D({ geometry, material: shadowMat, castShadow: !p.over, receiveShadow: false });
+    if (!p.over) card.addChild(caster);
     mat.data.foilMix = [.34, .33, .33, 1];
     if (isNeck && meta.eye) {
       const [ex, ey, er] = meta.eye, [x0, y0, x1, y1] = m.box;
@@ -170,8 +186,8 @@ async function main() {
     planes.push({ p, pl, geometry, mat, mesh, caster });
   }
   window.__verts = planes.reduce((n, x) => n + x.pl.count, 0);
-  const neckMat = planes.find(x => x.p.id === eyePlane).mat;
-  const clipped = [wallMat, bgMat, ...planes.map(x => x.mat)];
+  const eyeMats = planes.filter(x => x.p.id === eyePlane || x.p.over === eyePlane).map(x => x.mat);
+  const clipped = [wallMat, bgMat, ...clippedExtra, ...planes.map(x => x.mat)];
   const clipWin = [aL, aT, aL + aW, aT - aH];
   const updateClip = () => {
     // card rotation R = Rz·Ry·Rx (Euler XYZ); world → local is Rᵀ. Columns of R from the node's world matrix.
@@ -221,7 +237,8 @@ async function main() {
     }
     const k = 1 - Math.exp(-dt * 7);
     rot.x += (rot.tx - rot.x) * k; rot.y += (rot.ty - rot.y) * k;
-    card.rotation.set(rot.x * DEG, rot.y * DEG, 0);
+    // a giant striking at the viewer turns the card face-on (a planar arm swung forward reads as paper at a yaw)
+    card.rotation.set(rot.x * DEG, rot.y * DEG * (1 - .75 * (motion.faceOn || 0)), 0);
     motion.spine?.update(dt);
     motion.step(dt);
     skel.update();
@@ -231,13 +248,24 @@ async function main() {
       x.geometry.attributes.aNormal.buffer.update();
     }
     prof.ms += (performance.now() - t0 - prof.ms) * .05;
-    const eye = neckMat.data.eye;
-    if (eye) neckMat.data.eye = [eye[0], eye[1], eye[2], .4 + motion.glow * 3.2];
+    for (const m of eyeMats) {
+      const eye = m.data.eye;
+      if (eye) m.data.eye = [eye[0], eye[1], eye[2], .4 + motion.glow * 3.2];
+    }
     // while the wings cross the card plane, a tip a hair behind the face would shadow the face through the depth
     // bias (a dark wedge on the frame); the wing casters sit out the crossing
     const crossing = motion.P[2] > .03 && motion.P[2] < .45;
     for (const x of planes) if (crossShadow.has(x.p.id)) x.caster.castShadow = !crossing;
     // summon: the art window flares once as the dragon leaves it
+    // summoned-look overlays fade in while the body leaves the card plane (the print in the card, one painting in front of it)
+    for (const x of planes) if (x.p.fade === 'out') {
+      if (Q.get('relit') === '0') { x.mesh.visible = false; continue; }   // review: the unrelit paint
+      const [a, b] = V.summon_fade || [.15, .55], u = Math.max(0, Math.min(1, (motion.P[2] - a) / (b - a)));
+      const k = u * u * (3 - 2 * u);
+      x.mat.data.baseColor = [1, 1, 1, k];
+      if (x.mat.emissive) x.mat.emissive.strength = DRAGON_SELF * k;
+      x.mesh.visible = k > .002;
+    }
     const flash = motion.flashOut ?? motion.flash;
     if (bgMat.emissive) bgMat.emissive.strength = .5 + flash * 1.4;
     bloom.intensity = .7 + flash * .5;
@@ -291,7 +319,7 @@ async function main() {
   function spawnImpact(ev) {
     const G = V.giant || {}, pts = ev.at === 'feet' ? (G.feet || []).map(p => ['root', ...p])
       : ev.at === 'window' ? (G.window || []).map(p => [null, ...p])
-      : G.fists?.[ev.at] ? [[ev.at, ...G.fists[ev.at]]] : [];
+      : G.points?.[ev.at] ? [[ev.at, ...G.points[ev.at]]] : [];
     for (const [id, X, Y] of pts) {
       const w = toWorld(cardLocal(id, X, Y));
       if (ev.dust) particles.burst('dust', w, Math.round(ev.dust / pts.length), ev.s || .5);

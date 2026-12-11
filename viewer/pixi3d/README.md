@@ -10,6 +10,7 @@
 | `planes` | 不属于部件的平面（青眼的翅膀） | `pipeline/pixi3d_layers.py` |
 | `eye` | 眼睛发光点：`detect: magenta` 或 `at: [x, y, r]` | `pipeline/pixi3d_layers.py` |
 | `rig` | 部件层（多边形、NB3 补图提示、重叠帽） | `pipeline/rig_parts.py` |
+| `relight` | 原画里处在阴影中的身体区域，召唤态用 NB3 重画的受光版 | `pipeline/relight.py` |
 | `viewer` | 骨骼、平面栈、弹簧、关节限位、行为套件、权重场、评审点位 | `viewer/pixi3d` |
 
 `viewer.motion` 选行为套件：`flyer`（青眼：飞行、扇翅，刚性分段）或 `giant`（巨神兵：从卡中升起、握拳、挥拳、咆哮、展臂）。
@@ -20,14 +21,15 @@ python3 pipeline/run_all.py <slug>                     # 基础层（取图、�
 python3 pipeline/depth.py --background <slug>          # 背景深度
 python3 pipeline/full_character.py <slug> --variants 2 # NB3 扩成完整角色 → layers/full/（--remerge 只重做合成，--choose k 人工选版本）
 python3 pipeline/rig_parts.py <slug>                   # 部件层 + NB3 补被遮挡部分（--dry 不调用，--groups a,b 只重做这些组）
-python3 pipeline/pixi3d_layers.py <slug>               # 平面、法线、深度 → layers/pixi3d/
+python3 pipeline/relight.py <slug>                     # 可选：阴影区受光版 → layers/relit/（--dry 不调用，--choose k）
+python3 pipeline/pixi3d_layers.py <slug>               # 平面、法线、深度 → layers/pixi3d/（有受光版时多一层 torso_lit）
 cd viewer/pixi3d && npm ci && npm run build            # dist/ 已提交，改 src/ 后再构建
 python3 pipeline/serve.py --port 8798                  # http://127.0.0.1:8798/viewer/pixi3d/#<slug>
 ```
 
 切卡：`#slug` 或 `?card=slug`（默认青眼）。点击：召唤 / 收回。
 
-参数：`?finish=common|secret` `?seed=n` `?renderer=webgl|webgpu` `?pose=rx,ry` `?spine=1` `?capture=1`
+参数：`?finish=common|secret` `?seed=n` `?renderer=webgl|webgpu` `?pose=rx,ry` `?spine=1` `?capture=1` `?relit=0`（不显示受光版，对照用）
 
 `?spine=1` 只在本机存在 `viewer/spine/` 运行时与 `cards/jobs/<slug>/spine/` 导出时生效，否则回退自写骨骼。
 

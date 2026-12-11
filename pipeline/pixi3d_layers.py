@@ -110,6 +110,34 @@ def bbox(alpha, pad=8):
     return [max(0, xs.min() - pad), max(0, ys.min() - pad), min(w, xs.max() + 1 + pad), min(h, ys.max() + 1 + pad)]
 
 
+def summon_overlays(L, order, rig_dir):
+    """<layer>_u for every rig layer: the summoned look (pipeline/summon_look.py) cut with the layer's own alpha.
+    Where the layer shows at rest, the pixels of full_summon.png; where it is hidden under a layer in front (caps,
+    painted continuations), the layer's own pixels through the same unify post-process. The viewer draws each
+    overlay on its layer's surface and fades it in as the body leaves the card."""
+    path = L / "summon" / "full_summon.png"
+    if not path.exists():
+        return {}
+    from pipeline.summon_look import unify_layer
+    summon = np.asarray(Image.open(path).convert("RGBA"), np.float32)
+    imgs = {lid: np.asarray(Image.open(rig_dir / f"{lid}.png").convert("RGBA"), np.float32) for lid in order}
+    front = np.zeros(summon.shape[:2], np.float32)
+    shown = {}
+    for lid in reversed(order):
+        a = imgs[lid][..., 3] / 255
+        shown[lid] = a * (1 - front) > .5
+        front = front + a * (1 - front)
+    out = {}
+    for lid in order:
+        img = imgs[lid]
+        hidden = (img[..., 3] > 0) & ~shown[lid]
+        u = unify_layer(L, img, hidden) if hidden.any() else img.copy()
+        u[shown[lid], :3] = summon[shown[lid], :3]
+        u[..., 3] = img[..., 3]
+        out[f"{lid}_u"] = u
+    return out
+
+
 def build(slug, out_dir=None, use_full=True, use_rig=True):
     job = JOBS / slug
     L = job / "layers"
@@ -150,6 +178,9 @@ def build(slug, out_dir=None, use_full=True, use_rig=True):
     body_outside = None
     if rig:
         planes = [p for p in planes if p.get("extend")] + [{"id": lid, "rig": True} for lid in rig["order"]]
+        if cfg.get("summon_look"):
+            for oid, im in summon_overlays(L, rig["order"], rig_dir).items():
+                planes.append({"id": oid, "rig": True, "img": im})
         if rig.get("body_outside"):
             m = Image.new("L", size, 0)
             ImageDraw.Draw(m).polygon(shift(rig["body_outside"]), fill=255)
@@ -168,7 +199,9 @@ def build(slug, out_dir=None, use_full=True, use_rig=True):
     order = [p["id"] for p in planes]
     meta = {"slug": slug, "art": list(art_size), "space": list(size), "offset": [ox, oy], "planes": []}
     for p in planes:
-        if p.get("rig"):
+        if "img" in p:
+            img = p["img"]
+        elif p.get("rig"):
             img = np.asarray(Image.open(rig_dir / f"{p['id']}.png").convert("RGBA"), np.float32)
         else:
             img = place(L / p["src"])

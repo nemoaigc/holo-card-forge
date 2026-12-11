@@ -11,7 +11,7 @@
 //
 // Config (cards/pixi3d/<slug>.json → viewer): spring (bone → [Hz, damping]), limb (in-plane rz limits), limb3
 // (out-of-plane limits per bone and channel), rigid, giant: { out (root pose in front of the card), weights,
-// feet / window (art px points where dust rises), fists ({bone: [X, Y]}), arms ({l: [arm, fore, fist, out sign], r: …}) }.
+// feet / window (art px points where dust rises), points ({bone: [X, Y]}: a fist or foot that lands), arms ({l: [arm, fore, fist, out sign], r: …}) }.
 import { clampTo, lerp, noise1, rng, smooth, track } from './motion.js';
 
 const CH = ['rx', 'ry', 'rz', 'tx', 'ty', 'tz'];
@@ -29,7 +29,38 @@ export function configure(v) {
 
 // ---- behaviours: (r, A, g) → { dur, keys: {'bone.ch' | 'root.ch': [[t, v], …]}, glow?, tremor?: [[t0, t1, amp]],
 // events?: [[t, kind, spec]] }. Root keys are added to the root target; bone keys to the bone's spring target.
+// knee buffer: knees come at the viewer (thigh rx < 0), shins fold back, feet stay flat, hips drop. k: depth 0..1
+function crouchKeys(times, k) {
+  const at = (v) => times.map(([t, f]) => [t, v * f * k]);
+  return {
+    'l_thigh.rx': at(-.32), 'r_thigh.rx': at(-.3), 'l_shin.rx': at(.58), 'r_shin.rx': at(.55),
+    'l_foot.rx': at(-.24), 'r_foot.rx': at(-.24), 'root.ty#crouch': at(-.06),   // '#…' lets two tracks drive one channel
+  };
+}
+
 const BEHAVIOURS = {
+  // 走两步: weight onto one leg, the other knee lifts toward the viewer and stamps down a little closer; then the other
+  stride(r, A, first = r() < .5 ? 'l' : 'r') {
+    const keys = { 'root.tz': [[0, 0]], 'root.tx': [[0, 0]], 'root.rz': [[0, 0]], 'root.ty': [[0, 0]] };
+    const events = [];
+    let t = .3, z = 0;
+    for (const [i, side] of [first, first === 'l' ? 'r' : 'l'].entries()) {
+      const sg = side === 'l' ? 1 : -1, lift = .95 + r() * .2, plant = lift + .55, settle = plant + .5;
+      for (const [b, v] of [['thigh', -.5], ['shin', .72], ['foot', -.28]]) {
+        const k = `${side}_${b}.rx`;
+        keys[k] = [...(keys[k] || [[0, 0]]), [t, 0], [t + lift, v * A], [t + plant, 0]];
+      }
+      z += .045 * A;
+      keys['root.tx'].push([t + .5, sg * .045 * A], [t + plant, sg * .02 * A], [t + settle, 0]);
+      keys['root.rz'].push([t + .5, -sg * .025 * A], [t + plant, 0]);
+      keys['root.ty'].push([t + lift, .012], [t + plant, -.03 * A], [t + settle, 0]);
+      keys['root.tz'].push([t + plant, z]);
+      events.push([t + plant, 'impact', { at: `${side}_foot`, s: .5 * A, dust: 14 }]);
+      t += settle + .15;
+    }
+    keys['root.tz'].push([t + .4, z], [t + 2, 0]);                      // drift back to his mark, unhurried
+    return { dur: t + 2, keys, glow: [[0, 0], [t, .3], [t + 2, 0]], events };
+  },
   // 握拳蓄力: crouch, lats flare, fists grind, the ground starts to shake, then a slow exhale
   clench(r, A) {
     const w = 1.1 + r() * .4, h = w + 1 + r() * .6, d = h + 1.3;
@@ -59,6 +90,9 @@ const BEHAVIOURS = {
       [`${arm}.rx`]: [[0, 0], [w, .18 * A], [s, -.72 * A], [hold, -.66 * A], [d, 0]],
       [`${fist}.sc`]: [[0, 0], [w, -.04], [s, .5 * A], [hold, .44 * A], [d, 0]],
       [`${fore}.sc`]: [[0, 0], [s, .08 * A], [hold, .06 * A], [d, 0]],
+      // forearm and fist lifted off the body plane toward the camera, so a slight yaw does not flatten the arm
+      [`${fore}.tz`]: [[0, 0], [s, .12 * A], [hold, .11 * A], [d, 0]],
+      [`${fist}.tz`]: [[0, 0], [s, .16 * A], [hold, .14 * A], [d, 0]],
       [`${fore}.rz`]: [[0, 0], [w, -out * .34 * A], [s, out * .04], [hold, out * .03], [d, 0]],
       [`${fore}.rx`]: [[0, 0], [w, .12], [s, -.3 * A], [hold, -.28 * A], [d, 0]],
       [`${fist}.rz`]: [[0, 0], [w, -out * .1], [s, out * .06], [d, 0]],
@@ -67,7 +101,8 @@ const BEHAVIOURS = {
       'root.ty': [[0, 0], [w, -.03 * A], [s, -.05 * A], [hold, -.04 * A], [d, 0]],
       'root.rx': [[0, 0], [w, -.03], [s, .07 * A], [hold, .06 * A], [d, 0]],
       'head.rx': [[0, 0], [w, .05], [s, .1 * A], [d, 0]],
-    }, glow: [[0, 0], [w, .6], [s, 1], [hold, .8], [d, 0]], tremor: [[w * .4, w, .03 * A]],
+    }, face: [[0, 0], [w * .6, 1], [hold + .3, 1], [d, 0]],
+    glow: [[0, 0], [w, .6], [s, 1], [hold, .8], [d, 0]], tremor: [[w * .4, w, .03 * A]],
     events: [[s, 'impact', { at: fist, s: 1.1 * A, spark: 26, flash: .6, kick: 1 }]] };
   },
   // 抬头咆哮: lean back, head thrown up, arms open, the card shakes for as long as he roars
@@ -98,6 +133,7 @@ const BEHAVIOURS = {
       'head.rx': [[0, 0], [w, -.1 * A], [h, -.08 * A], [d, .03], [e, 0]],
       'l_wing.rz': [[0, 0], [w, -.03], [h, -.03], [d, 0]],
       'r_wing.rz': [[0, 0], [w, .03], [h, .03], [d, 0]],
+      ...crouchKeys([[h, 0], [d, .5], [d + .3, .7], [e, 0]], A),
     }, glow: [[0, 0], [w, .5], [h, .6], [e, 0]],
     events: [[d - .05, 'impact', { at: 'feet', s: .55 * A, dust: 24 }]] };
   },
@@ -127,6 +163,8 @@ function summonPlan(r, out) {
     'r_arm.rz': [[0, 0], [T.rumble, .02], [T.rise, .12], [T.land, .04], [T.roar, .15], [T.end - .9, .13], [T.end, 0]],
     'l_fist.rz': [[0, 0], [T.rumble, .1], [T.land, .1], [T.end, 0]],
     'r_fist.rz': [[0, 0], [T.rumble, -.1], [T.land, -.1], [T.end, 0]],
+    // landing: knees give, then push back up
+    ...crouchKeys([[0, 0], [T.land - .12, 0], [T.land + .22, 1], [T.land + .75, .25], [T.roar + .4, 0]], 1),
   }, glow: [[0, 0], [T.rumble, .6], [T.rise, .5], [T.roar, 1.2], [T.end - .6, .9], [T.end, 0]],
   flash: [[0, 0], [T.rumble - .3, .35], [T.rumble + .5, .9], [T.rise - 1, .3], [T.rise, 0]],
   cam: [[0, 0], [T.rumble, .1], [T.rise, 1], [T.end, 1]],
@@ -240,12 +278,12 @@ export class Giant {
     this.scl = {};
     const base = out ? RC.map(c => o[c] ?? (c === 'sc' ? 1 : 0)) : [0, 0, 0, 0, 0, 0, 1];
     R.tgt.set(base);
-    let glow = 0, flash = 0, cam = out ? 1 : 0, tremor = 0;
+    let glow = 0, flash = 0, cam = out ? 1 : 0, tremor = 0, face = 0;
     const live = out || this.plan ? 1 : 0;
     const run = (a, u, fired) => {
       for (const key in a.abs || {}) { const [, ch] = key.split('.'); R.tgt[RC.indexOf(ch)] = track(a.abs[key], u); }
       for (const key in a.keys) {
-        const [bone, ch] = key.split('.'), v = track(a.keys[key], u);
+        const [bone, ch] = key.split('#')[0].split('.'), v = track(a.keys[key], u);
         if (bone === 'root') R.tgt[RC.indexOf(ch)] += v;
         else if (ch === 'sc') this.scl[bone] = (this.scl[bone] || 0) + v;   // keyed scale: follows the track directly
         else if (S[bone]) S[bone].tgt[CH.indexOf(ch)] += v;
@@ -253,6 +291,7 @@ export class Giant {
       if (a.glow) glow = Math.max(glow, track(a.glow, u));
       if (a.flash) flash = Math.max(flash, track(a.flash, u));
       if (a.cam) cam = track(a.cam, u);
+      if (a.face) face = Math.max(face, track(a.face, u));
       for (const [t0, t1, amp] of a.tremor || []) if (u > t0 && u < t1) tremor = Math.max(tremor, amp * Math.sin(Math.PI * (u - t0) / (t1 - t0)));
       this.fire(a, u, fired);
     };
@@ -281,6 +320,7 @@ export class Giant {
       S.head.tgt[2] += a * .15 * Math.sin(t * 90);
     }
     this.flashKick = Math.max(0, (this.flashKick || 0) - dt * 1.6);
+    this.faceOn = lerp(this.faceOn || 0, face, Math.min(1, dt * 3));
     this.glow = lerp(this.glow, glow, Math.min(1, dt * 6));
     this.flash = Math.min(1.2, lerp(this.flash, flash, Math.min(1, dt * 8)) + 0) ;
     this.flashOut = Math.max(this.flash, this.flashKick);
@@ -323,9 +363,11 @@ export class Giant {
       const o = this.pose?.[id];
       b.rz = o != null ? o : clampTo(b.rz, LIMB[id]);
       const l3 = LIMB3[id] || {};
-      b.rx = l3.rx ? clampTo(b.rx, l3.rx) : 0;
-      b.ry = l3.ry ? clampTo(b.ry, l3.ry) : 0;
-      b.tx = b.ty = b.tz = 0;
+      for (const ch of ['rx', 'ry', 'tz']) {
+        const p = this.pose?.[`${id}.${ch}`];             // review sweep: 'bone.rx' held at an angle
+        b[ch] = p != null ? p : l3[ch] ? clampTo(b[ch], l3[ch]) : 0;
+      }
+      b.tx = b.ty = 0;
     }
   }
 }

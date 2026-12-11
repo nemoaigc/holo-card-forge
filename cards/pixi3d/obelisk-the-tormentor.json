@@ -75,6 +75,20 @@
   },
   "_note": "Layers separate what really overlaps (arms and back blades behind the shoulder pads, the head behind the collar); bending is the viewer's weighted mesh (viewer.weights), so a layer is one part, not one bone."
  },
+ "summon_look": {
+  "box": [-140, -145, 1140, 2030],
+  "variants": 2,
+  "descreen": 1.0,
+  "exclude": [
+   [[330, 470], [420, 490], [480, 515], [560, 490], [650, 465], [745, 560], [770, 700], [748, 880], [735, 1000], [725, 1100], [700, 1185], [600, 1195], [480, 1170], [360, 1195], [300, 1170], [305, 1060], [310, 980], [340, 860], [320, 700], [300, 560]]
+  ],
+  "lower": [[[180, 1180], [760, 1180], [760, 1720], [180, 1720]]],
+  "prompt": "This is Obelisk the Tormentor from a Yu-Gi-Oh! card, a colossal blue armoured giant standing and facing the viewer, on a transparent background. The upper body comes from the printed card art (coarse halftone print, heavy black ink line art and hatching); the lower body and the legs were added later and look smoother, brighter and differently printed, and the lower abdomen and hips are lost in black shadow. Repaint the whole figure as ONE consistent illustration in the style of the upper body: keep the same pose and silhouette and the same position and scale of every part (do not move, rescale or re-pose anything), one consistent light from the upper left over the whole body, the lower abdomen, waist and hips lit like the chest with muscles and armour plates, and the legs in the same blue colours, ink line weight, hatching and coarse halftone dot texture as the chest and arms. Transparent background, no ground, no shadow, no frame.",
+  "variant_text": [
+   "",
+   " Match the upper body exactly in colour and texture; the legs must not look smoother or brighter than the chest."
+  ]
+ },
  "viewer": {
   "motion": "giant",
   "title": "オベリスクの巨神兵",
@@ -84,7 +98,10 @@
    ["l_arm", "chest", [130, 330], [150, 575]], ["l_fore", "l_arm", [150, 575], [250, 885]],
    ["l_fist", "l_fore", [250, 885], [280, 1050]], ["r_arm", "chest", [880, 330], [900, 570]],
    ["r_fore", "r_arm", [900, 570], [945, 885]], ["r_fist", "r_fore", [945, 885], [945, 1040]],
-   ["l_wing", "chest", [230, 190], [-120, 80]], ["r_wing", "chest", [760, 190], [1120, 90]]
+   ["l_wing", "chest", [230, 190], [-120, 80]], ["r_wing", "chest", [760, 190], [1120, 90]],
+   ["l_thigh", "body", [400, 1040], [330, 1300]], ["l_shin", "l_thigh", [330, 1300], [260, 1750]],
+   ["l_foot", "l_shin", [260, 1750], [150, 1980]], ["r_thigh", "body", [590, 1040], [600, 1300]],
+   ["r_shin", "r_thigh", [600, 1300], [620, 1760]], ["r_foot", "r_shin", [620, 1760], [760, 1950]]
   ],
   "planes": [
    {
@@ -137,7 +154,13 @@
     "bones": ["head"],
     "rough": 0.35
    },
-   {"id": "torso", "z": -0.26, "relief": 0.18, "bones": ["body", "chest"], "rough": 0.4}
+   {
+    "id": "torso",
+    "z": -0.26,
+    "relief": 0.18,
+    "bones": ["body", "chest", "l_thigh", "l_shin", "l_foot", "r_thigh", "r_shin", "r_foot"],
+    "rough": 0.4
+   }
   ],
   "weights": {
    "cell": 4,
@@ -208,6 +231,28 @@
      "bone": "chest",
      "blend": 80,
      "poly": [[260, 150], [720, 150], [760, 350], [700, 520], [480, 560], [270, 520], [220, 350]]
+    },
+    {"bone": "l_foot", "blend": 36, "poly": [[-30, 1735], [425, 1735], [435, 2030], [-30, 2030]]},
+    {"bone": "r_foot", "blend": 36, "poly": [[455, 1745], [930, 1745], [930, 2030], [455, 2030]]},
+    {
+     "bone": "l_shin",
+     "blend": 46,
+     "poly": [[140, 1280], [470, 1280], [445, 1500], [425, 1735], [175, 1740], [115, 1600]]
+    },
+    {
+     "bone": "r_shin",
+     "blend": 46,
+     "poly": [[475, 1280], [750, 1280], [745, 1500], [725, 1745], [480, 1745], [470, 1500]]
+    },
+    {
+     "bone": "l_thigh",
+     "blend": 64,
+     "poly": [[245, 1020], [480, 1020], [485, 1150], [470, 1280], [140, 1280], [225, 1150]]
+    },
+    {
+     "bone": "r_thigh",
+     "blend": 64,
+     "poly": [[492, 1020], [725, 1020], [735, 1150], [750, 1280], [475, 1280], [488, 1150]]
     }
    ]
   },
@@ -222,7 +267,13 @@
    "r_fore": [2.2, 0.7, 0.05],
    "r_fist": [2.8, 0.65, 0.05],
    "l_wing": [1.6, 0.5, 0.08],
-   "r_wing": [1.6, 0.5, 0.08]
+   "r_wing": [1.6, 0.5, 0.08],
+   "l_thigh": [2.2, 0.8],
+   "l_shin": [2.4, 0.75],
+   "l_foot": [2.8, 0.7],
+   "r_thigh": [2.2, 0.8],
+   "r_shin": [2.4, 0.75],
+   "r_foot": [2.8, 0.7]
   },
   "limb": {
    "head": [-0.26, 0.26],
@@ -233,23 +284,37 @@
    "l_fist": [-0.35, 0.35],
    "r_fist": [-0.35, 0.35],
    "l_wing": [-0.15, 0.15],
-   "r_wing": [-0.15, 0.15]
+   "r_wing": [-0.15, 0.15],
+   "l_thigh": [-0.12, 0.12],
+   "r_thigh": [-0.12, 0.12],
+   "l_shin": [-0.1, 0.1],
+   "r_shin": [-0.1, 0.1],
+   "l_foot": [-0.1, 0.1],
+   "r_foot": [-0.1, 0.1]
   },
   "limb3": {
    "head": {"rx": [-0.4, 0.2], "ry": [-0.26, 0.26]},
    "l_arm": {"rx": [-1.0, 0.3], "ry": [-0.2, 0.2]},
    "r_arm": {"rx": [-1.0, 0.3], "ry": [-0.2, 0.2]},
-   "l_fore": {"rx": [-0.5, 0.3]},
-   "r_fore": {"rx": [-0.5, 0.3]}
+   "l_fore": {"rx": [-0.5, 0.3], "tz": [0, 0.15]},
+   "r_fore": {"rx": [-0.5, 0.3], "tz": [0, 0.15]},
+   "l_thigh": {"rx": [-0.52, 0.1]},
+   "r_thigh": {"rx": [-0.52, 0.1]},
+   "l_shin": {"rx": [-0.1, 0.52]},
+   "r_shin": {"rx": [-0.1, 0.52]},
+   "l_foot": {"rx": [-0.4, 0.2]},
+   "r_foot": {"rx": [-0.4, 0.2]},
+   "l_fist": {"tz": [0, 0.2]},
+   "r_fist": {"tz": [0, 0.2]}
   },
   "rigid": ["body"],
   "giant": {
    "out": {"ty": 0.52, "tz": 0.8, "sc": 1.0},
-   "weights": {"punch": 3, "clench": 2, "roar": 2, "spread": 2, "look": 2},
+   "weights": {"punch": 3, "clench": 2, "roar": 2, "spread": 2, "stride": 2, "look": 1.5},
    "arms": {"l": ["l_arm", "l_fore", "l_fist", -1], "r": ["r_arm", "r_fore", "r_fist", 1]},
    "feet": [[230, 1960], [700, 1960]],
    "window": [[200, 976], [480, 976], [760, 976]],
-   "fists": {"l_fist": [265, 965], "r_fist": [945, 955]}
+   "points": {"l_fist": [265, 965], "r_fist": [945, 955], "l_foot": [200, 1960], "r_foot": [700, 1950]}
   },
   "eye": {"plane": "head", "color": [1.5, 0.38, 0.12]},
   "cross_shadow": ["wing_l", "wing_r"],
@@ -258,12 +323,18 @@
     ["neck", "head", 485, 185], ["shoulder_l", "l_arm", 130, 330], ["elbow_l", "l_fore", 150, 575],
     ["wrist_l", "l_fist", 250, 885], ["shoulder_r", "r_arm", 880, 330], ["elbow_r", "r_fore", 900, 570],
     ["wrist_r", "r_fist", 945, 885], ["blades_l", "l_wing", 150, 230], ["blades_r", "r_wing", 820, 230],
-    ["abdomen_seam", "body", 545, 976]
+    ["abdomen_seam", "body", 545, 976], ["hip_l", "l_thigh", 400, 1040], ["knee_l", "l_shin", 330, 1300],
+    ["ankle_l", "l_foot", 260, 1750], ["knee_r", "r_shin", 600, 1300]
    ],
    "sweep": [
     ["head", 485, 185], ["l_arm", 130, 330], ["l_fore", 150, 575], ["l_fist", 250, 885], ["r_arm", 880, 330],
-    ["r_fore", 900, 570], ["r_fist", 945, 885], ["l_wing", 230, 190], ["r_wing", 760, 190]
+    ["r_fore", 900, 570], ["r_fist", 945, 885], ["l_wing", 230, 190], ["r_wing", 760, 190], ["l_thigh", 400, 1040],
+    ["l_thigh.rx", 400, 1040], ["l_shin.rx", 330, 1300], ["l_foot.rx", 260, 1750], ["r_thigh", 590, 1040],
+    ["r_shin.rx", 600, 1300]
    ]
-  }
+  },
+  "window_walls": "background",
+  "summon_overlays": true,
+  "summon_fade": [0.15, 0.55]
  }
 }

@@ -20,18 +20,24 @@
 // cap) + lift easing in with distance from the segment's pivot. Every segment rides one bone, unweighted: a cutout
 // rig, no mesh deformation.
 // root / rootZ / reach: the plane slopes from rootZ at `root` to z (wings stay attached seen from the side).
+// over / eps / fade: an overlay on another plane's surface; main.js sets its opacity (fade: 'out' = the body leaving the card).
 export let BONES = [];
 export let PLANES = [];
 let PLANE = {};
 
 export function configure(viewer) {
   BONES = viewer.bones;
-  PLANES = viewer.planes;
+  // summon_overlays: every plane gets "<id>_u", the summoned look on the same surface, drawn right after it
+  PLANES = viewer.summon_overlays
+    ? viewer.planes.flatMap(p => [p, { id: `${p.id}_u`, over: p.id, eps: .002, fade: 'out', bones: p.bones, rough: p.rough }])
+    : viewer.planes;
   PLANE = Object.fromEntries(PLANES.map(p => [p.id, p]));
 }
 
 // Surface depth of a plane at art px (X, Y) for depth sample d (0..1). ctx.mean: plane id → depth_mean.
 export function surfaceZ(plane, X, Y, d, ctx) {
+  // over: an overlay drawn on another plane's exact surface (eps in front), e.g. the relit torso
+  if (plane.over) return surfaceZ(PLANE[plane.over], X, Y, d, ctx) + plane.eps;
   if (plane.parent) {
     const t = Math.min(1, Math.hypot(X - plane.pivot[0], Y - plane.pivot[1]) / plane.reach), u = t * t * (3 - 2 * t);
     return surfaceZ(PLANE[plane.parent], X, Y, d, ctx) + plane.eps + plane.lift * u;

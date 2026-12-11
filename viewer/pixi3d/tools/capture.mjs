@@ -91,7 +91,7 @@ if (mode === 'frames') {
   const R = Number(opt('r', 60));
   for (const [bone, X, Y] of joints) for (const a of angles) {
     await page.evaluate(([bone, a]) => { cap.pose({ [bone]: a * Math.PI / 180 }); cap.step(1 / 60, 2); }, [bone, a]);
-    const [x, y] = await page.evaluate(([b, X, Y]) => cap.screen(b, X, Y), [bone, X, Y]);
+    const [x, y] = await page.evaluate(([b, X, Y]) => cap.screen(b.split('.')[0], X, Y), [bone, X, Y]);   // 'bone.rx': out-of-plane
     await page.screenshot({ path: path.join(out, `${bone}_${a}.png`), clip: { x: Math.max(0, x - R), y: Math.max(0, y - R), width: 2 * R, height: 2 * R } });
   }
 } else if (mode === 'side') {
