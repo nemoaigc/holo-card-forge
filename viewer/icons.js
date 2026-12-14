@@ -15,6 +15,9 @@ export const ICON_SETS = {
     scan: '<rect x="5" y="3" width="14" height="18" rx="1"/><path d="M2.5 12h19"/>',
     frame: '<rect x="5" y="3" width="14" height="18" rx="1"/><rect x="7.5" y="6.5" width="9" height="8"/><path d="M7.5 17.5h9"/>',
     mask: '<path d="M12 3c-5 0-8 3.5-8 8.5S8 21 12 21s8-4.5 8-9.5S17 3 12 3Z"/><path d="M12 3v18"/><path d="M5 9h7M4.5 13h7.5"/>',
+    summon: '<path d="M4 21h16"/><path d="M6.5 21v-5.5h11V21"/><path d="M12 12.5V3M8.8 6.2L12 3l3.2 3.2"/><path d="M8 10.5l-2-1M16 10.5l2-1"/>',
+    replay: '<path d="M4.5 12a7.5 7.5 0 1 0 2.2-5.3"/><path d="M4.5 3.5v4h4"/>',
+    back: '<path d="M14.5 5L7.5 12l7 7"/><path d="M7.5 12H20"/>',
     eye: '<path d="M3 7.5Q12 3 21 6.5"/><path d="M4 11.5Q12 6.5 20 11.5Q12 15.5 4 11.5Z"/><circle cx="12" cy="11.2" r="2"/><path d="M10.5 14.5 9.5 20M13.5 14.5c1.5 3 4 4.2 6 3.3c.8-.6.2-1.8-1-1.4"/>',
   },
   'geometric-line': {
@@ -32,6 +35,9 @@ export const ICON_SETS = {
     scan: '<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M2.5 12h19"/>',
     frame: '<rect x="5" y="3" width="14" height="18" rx="2"/><rect x="7.5" y="6.5" width="9" height="8" rx="1"/>',
     mask: '<circle cx="12" cy="12" r="8"/><path d="M12 4v16"/>',
+    summon: '<rect x="6" y="11" width="12" height="10" rx="2"/><path d="M12 15V3M8.5 6.5L12 3l3.5 3.5"/>',
+    replay: '<path d="M4.5 12a7.5 7.5 0 1 0 2.2-5.3"/><path d="M4.5 3.5v4h4"/>',
+    back: '<path d="M14.5 5L7.5 12l7 7"/>',
     eye: '<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="3"/>',
   },
 };

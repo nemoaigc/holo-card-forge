@@ -44,6 +44,15 @@ python3 pipeline/serve.py --port 8798                  # http://127.0.0.1:8798/v
 
 评审渲染：`node viewer/pixi3d/tools/capture.mjs frames|closeups|sweep|side|perf [--card <slug>]`（需 playwright；特写点位和扫描关节读配置的 `viewer.review`）。
 
+## 在 v3 主界面里召唤
+
+`viewer/`（v3）打开一张卡时，若它在 `viewer/pixi3d/cards.json` 里、且 `layers/pixi3d/layers.json` 存在，卡名条出现召唤按钮。点它在同一界面叠一层 `pixi3d/?embed=1#<slug>`：巨人有 `viewer.climb` 时走 `mode=climb`，其余飞出。PixiJS 包和纹理只在点击后加载，返回即移除（释放 GPU 上下文）。手机返回手势也能退出。
+
+- `?embed=1`：去掉工具条，背景透明，加载完自动召唤；父页面 `postMessage({hcf:'replay'})` 重播；就绪、出错时向父页面回报 `{hcf:'s3d', state}`。
+- 竖屏时视场按宽度放大（`FIT_AR`），卡宽不出屏。
+- 新增带 3D 的卡要写进 `cards.json`（`pipeline/tests/test_pixi3d_index.py` 对照 `cards/pixi3d/*.json`）。
+- 局域网：`python3 pipeline/serve.py --port 8803 --host 0.0.0.0`。非 localhost 的 http 不是安全上下文，没有 WebGPU，自动用 WebGL2。
+
 ## 加一张新卡
 
 1. `cards/manifest.json` 加条目，跑基础流水线（上面前两行），检查名条、文字框、属性标记。

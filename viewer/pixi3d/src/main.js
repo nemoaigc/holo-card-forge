@@ -20,6 +20,9 @@ const JOB = `../../cards/jobs/${SLUG}/`;
 const DIR = `${JOB}layers/pixi3d/`;
 const CAPTURE = Q.has('capture');
 const MODE = Q.get('mode') || '';
+// ?embed=1: inside the v3 viewer (an overlay frame): no bar, transparent ground, plays the summon at once,
+// the parent posts 'replay'
+const EMBED = Q.has('embed');
 const D = .6;                                  // window recess depth (world units; card width = 2)
 const DEG = Math.PI / 180;
 // share of the painted colour the dragon shows unlit; the rest comes from the lights (keeps the printed tone)
@@ -94,7 +97,10 @@ async function main() {
   app.stage.addChild(view);
   const particles = new Particles(app.stage, dpr);
   const cam = view.camera;
-  cam.fov = 28;
+  // a portrait screen keeps the card's width in view: the vertical field of view opens up below aspect FIT_AR
+  const FIT_AR = .9;
+  const fit = f => { const a = stage.clientWidth / Math.max(1, stage.clientHeight); return a >= FIT_AR ? f : 2 * Math.atan(Math.tan(f * DEG / 2) * FIT_AR / a) / DEG; };
+  cam.fov = fit(28);
   cam.position.set(0, 0, CAM_Z);
   cam.lookAt({ x: 0, y: 0, z: 0 });
   const camTarget = { x: 0, y: 0, z: 0 };
@@ -433,16 +439,16 @@ async function main() {
       camTarget.x = tw[0]; camTarget.y = tw[1]; camTarget.z = tw[2];
       cam.position.set(tw[0] + motion.shake.x * .03, tw[1] + v.dist * Math.sin(p) + motion.shake.y * .03, tw[2] + v.dist * Math.cos(p));
       cam.lookAt(camTarget);
-      cam.fov = v.fov - 2.2 * (motion.fovKick || 0);
+      cam.fov = fit(v.fov - 2.2 * (motion.fovKick || 0));
       card.position.set(0, 0, -.02 * motion.jolt);
-    } else if (motion.camK == null) cam.position.set(motion.shake.x * .03, motion.shake.y * .03, CAM_Z);
+    } else if (motion.camK == null) { cam.position.set(motion.shake.x * .03, motion.shake.y * .03, CAM_Z); cam.fov = fit(28); }
     else {
       // giant: the camera sinks and looks up while he is out (low angle); impacts kick the field of view
       const k = smoothstep(motion.camK);
       cam.position.set(motion.shake.x * .03, motion.shake.y * .03 - LOW.y * k, CAM_Z - LOW.back * k);
       camTarget.y = LOW.look * k; camTarget.x = 0; camTarget.z = 0;
       cam.lookAt(camTarget);
-      cam.fov = 28 + LOW.fov * k - 2.2 * motion.fovKick;
+      cam.fov = fit(28 + LOW.fov * k - 2.2 * motion.fovKick);
       card.position.y = -.025 * motion.jolt;
     }
     updateClip();
@@ -524,9 +530,25 @@ async function main() {
   } else {
     app.ticker.add(t => frame(Math.min(t.deltaMS, 50) / 1000, performance.now()));
   }
+  if (EMBED) {
+    // replay: the climb starts over; a flyer / giant already out is called back in first, then summoned again
+    let again = 0;
+    const replay = () => {
+      clearTimeout(again); rot.tx = rot.ty = 0; lastInput = performance.now();
+      if (CLIMB) return motion.start();
+      if (motion.mode === 'out') { motion.toggle(); again = setTimeout(() => { if (motion.mode !== 'out') motion.toggle(); }, 1800); }
+      else motion.toggle();
+    };
+    addEventListener('message', e => { if (e.origin === location.origin && e.data?.hcf === 'replay') replay(); });
+    setTimeout(replay, 450);
+    parent.postMessage({ hcf: 's3d', state: 'ready', renderer: app.renderer.name }, location.origin);
+  }
   // fps probe for perf runs
   window.__fps = { frames: 0, t0: performance.now() };
   app.ticker.add(() => { window.__fps.frames++; });
 }
 
-main().catch(e => { console.error(e); document.getElementById('err').textContent = e.message; window.captureError = e.message; });
+main().catch(e => {
+  console.error(e); document.getElementById('err').textContent = e.message; window.captureError = e.message;
+  if (EMBED) parent.postMessage({ hcf: 's3d', state: 'error', message: e.message }, location.origin);
+});

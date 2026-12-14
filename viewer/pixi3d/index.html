@@ -15,7 +15,11 @@
   .bar button[aria-pressed="true"] { color: var(--bg); background: var(--gold); border-color: var(--gold); }
   .bar a { color: var(--mute); padding: 5px 4px; text-decoration: none; }
   #err { position: fixed; left: 16px; bottom: 16px; color: #e88; }
-  body.capture .bar { display: none; }
+  body.capture .bar, body.embed .bar { display: none; }
+  /* embedded: see-through over the v3 wall (a color-scheme unlike the parent's would paint an opaque backdrop) */
+  html.embed { color-scheme: normal; }
+  html.embed, html.embed body { background: transparent; }
+  body.embed #err { left: 50%; transform: translateX(-50%); bottom: 50%; }
 </style>
 </head>
 <body>
@@ -26,7 +30,11 @@
   <a href="../#blue-eyes-white-dragon">旧版</a>
 </nav>
 <div id="err"></div>
-<script>if (new URLSearchParams(location.search).has('capture')) document.body.classList.add('capture');</script>
+<script>
+  var q = new URLSearchParams(location.search);
+  if (q.has('capture')) document.body.classList.add('capture');
+  if (q.has('embed')) { document.body.classList.add('embed'); document.documentElement.classList.add('embed'); }
+</script>
 <script type="module" src="dist/main.js"></script>
 </body>
 </html>

@@ -6,9 +6,12 @@ import { clearOverlay } from './popout.js';
 import { BG_ANIM } from './bganim.js';
 import { SKIN_IDS, loadSkin, applySkin, icons, levelGlyph } from './skin.js';
 import { svg } from './icons.js';
+import { createSummon3d } from './summon3d.js';
 
 const $ = id => document.getElementById(id);
 const Q = new URLSearchParams(location.search);
+// 3D summon (cards with a PixiJS rig) opens over the wall; the card loop sleeps while it is up
+const summon3d = createSummon3d({ button: $('sum3d'), overlay: $('s3d'), back: $('s3dBack'), replay: $('s3dReplay'), wait: $('s3dWait'), onChange: () => kick() });
 const REDUCED = matchMedia('(prefers-reduced-motion: reduce)').matches;
 // Debug hooks for screenshots: ?pose=rotX,rotY,depth,flipped&finish=<id>&text=<id>&t=<sec>&intro=<sec>#slug
 const POSE = Q.get('pose');
@@ -383,7 +386,7 @@ new IntersectionObserver(([en]) => { visible = en.isIntersecting; kick(); }, { t
 document.addEventListener('visibilitychange', kick);
 function kick() {
   cancelAnimationFrame(raf);
-  if (visible && !document.hidden) { lastT = 0; raf = requestAnimationFrame(frame); }
+  if (visible && !document.hidden && !summon3d.isOpen()) { lastT = 0; raf = requestAnimationFrame(frame); }
 }
 function frame(t) {
   raf = requestAnimationFrame(frame);
@@ -466,6 +469,7 @@ async function open(slug) {
   if (token !== openToken) return;
   if (themeChanged) { renderThumbs(); renderThemes(); } else markThumb();
   renderInfo(card);
+  summon3d.show(card);
   replay($('summon'), 'in'); replay(stage, 'rise');
 
   const init = firstOpen; firstOpen = false;
