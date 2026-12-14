@@ -20,6 +20,9 @@
 // cap) + lift easing in with distance from the segment's pivot. Every segment rides one bone, unweighted: a cutout
 // rig, no mesh deformation.
 // root / rootZ / reach: the plane slopes from rootZ at `root` to z (wings stay attached seen from the side).
+// segments: [{ bone, poly }] back to front: the layer is cut into rigid pieces, each on one bone (a hand, a forearm).
+// Nothing in a piece can fold or stretch. Neighbours overlap around the joint (the polygons, art px, both cover it), so
+// a bend shows no gap; at rest the overlap is the same paint twice. Pieces are named "<id>:<bone>", src = the layer.
 // over / eps / fade: an overlay on another plane's surface; main.js sets its opacity (fade: 'out' = the body leaving the card).
 export let BONES = [];
 export let PLANES = [];
@@ -27,10 +30,12 @@ let PLANE = {};
 
 export function configure(viewer) {
   BONES = viewer.bones;
+  const planes = viewer.planes.flatMap(({ segments, ...p }) => segments
+    ? segments.map(g => ({ ...p, id: `${p.id}:${g.bone}`, src: p.id, bones: [g.bone], poly: g.poly })) : [p]);
   // summon_overlays: every plane gets "<id>_u", the summoned look on the same surface, drawn right after it
   PLANES = viewer.summon_overlays
-    ? viewer.planes.flatMap(p => [p, { id: `${p.id}_u`, over: p.id, eps: .002, fade: 'out', bones: p.bones, rough: p.rough, field: p.field }])
-    : viewer.planes;
+    ? planes.flatMap(p => [p, { id: `${p.id}_u`, src: p.src && `${p.src}_u`, poly: p.poly, over: p.id, eps: .002, fade: 'out', bones: p.bones, rough: p.rough, field: p.field }])
+    : planes;
   PLANE = Object.fromEntries(PLANES.map(p => [p.id, p]));
 }
 
@@ -176,13 +181,16 @@ export function makeVolume(alpha, w, h, { radius }) {
   for (let j = gh - 2; j > 0; j--) for (let i = gw - 2; i > 0; i--)
     D[j * gw + i] = Math.min(at(i, j), at(i + 1, j) + 1, at(i, j + 1) + 1, at(i + 1, j + 1) + S2, at(i - 1, j + 1) + S2);
   // a quarter-ellipse profile, then smoothed, so the medial ridge of the distance does not crease the form
+  const E = D.map(d => Math.min(1, d * c / (radius * 1.5)));
   for (let i = 0; i < D.length; i++) { const t = Math.min(1, D[i] * c / radius); D[i] = Math.sqrt(1 - (1 - t) * (1 - t)); }
-  const B = boxBlur(D, gw, gh, Math.max(1, Math.round(radius / c / 8)));
-  return (x, y) => {                             // crop px → 0 at the edge … 1 inside
+  const B = boxBlur(D, gw, gh, Math.max(1, Math.round(radius / c / 8))), G = boxBlur(E, gw, gh, Math.round(radius / c / 3));
+  const read = B => (x, y) => {                  // crop px → 0 at the edge … 1 inside
     const fx = Math.max(0, Math.min(gw - 1.001, x / c + pad)), fy = Math.max(0, Math.min(gh - 1.001, y / c + pad));
     const i = Math.floor(fx), j = Math.floor(fy), u = fx - i, v = fy - j, o = j * gw + i;
     return (B[o] * (1 - u) + B[o + 1] * u) * (1 - v) + (B[o + gw] * (1 - u) + B[o + gw + 1] * u) * v;
   };
+  // .gentle: the same body without a steep rim, for what moves paint sideways (flatten's slide must never fold it)
+  return Object.assign(read(B), { gentle: read(G) });
 }
 
 // Build the grid for one plane. alpha/depth: Uint8 arrays of the crop (w×h), box: crop rect in art px.
@@ -211,12 +219,12 @@ export function buildPlane(plane, box, alpha, depth, space, skel, ctx) {
   let nv = 0;
   for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) if (keep[j * nx + i])
     for (const [a, b] of [[i, j], [i + 1, j], [i, j + 1], [i + 1, j + 1]]) if (vid[b * (nx + 1) + a] < 0) vid[b * (nx + 1) + a] = nv++;
-  const rest = new Float32Array(nv * 3), nrm = new Float32Array(nv * 3), uvs = new Float32Array(nv * 2);
-  const pin = new Float32Array(nv);
+  const rest = new Float32Array(nv * 3), nrm = new Float32Array(nv * 3), uvs = new Float32Array(nv * 2), soft = new Float32Array(nv);      // soft: gentle depth, what a lean or turn slides the paint by
+  const pin = new Float32Array(nv), paint = new Uint8Array(nv);     // paint: the vertex lies on the painted part
   // weighted mesh (ctx.field): every vertex blends up to 4 bones from the card's shared weight field; otherwise
   // (cutout rigs) the plane's own bones by distance
-  const field = (plane.field && ctx.fields?.[plane.field]) || ctx.field;     // a plane may weigh by its own field (plane.field)
-  const bones = field ? field.bones.map(id => skel.byId[id]) : plane.bones.map(id => skel.byId[id]);
+  const field = plane.poly ? null : (plane.field && ctx.fields?.[plane.field]) || ctx.field;     // a plane may weigh by its own field (plane.field)
+  const bones = field && !plane.poly ? field.bones.map(id => skel.byId[id]) : plane.bones.map(id => skel.byId[id]);
   const K = field ? Math.min(4, bones.length) : Math.min(3, bones.length);
   const wIdx = new Uint8Array(nv * K), wVal = new Float32Array(nv * K);
   const dAt = (x, y) => depth[Math.min(h - 1, Math.max(0, Math.round(y))) * w + Math.min(w - 1, Math.max(0, Math.round(x)))] / 255;
@@ -224,8 +232,10 @@ export function buildPlane(plane, box, alpha, depth, space, skel, ctx) {
   // an overlay (relit look, printed ring) rides the body of the plane it covers
   const vol = ctx.volume ?? VOLUME, relief = (PLANE[plane.over] ?? PLANE[plane.parent] ?? plane).relief ?? .14;
   ctx.vol ??= {};
-  if (vol.bulge && !plane.over) { const f = makeVolume(alpha, w, h, vol); ctx.vol[plane.id] = (X, Y) => f(X - x0, Y - y0); }
-  const full = vol.bulge ? ctx.vol[plane.over || plane.id] : null;
+  // and so do the rigid pieces of one layer (ctx.whole: the uncut layer's alpha)
+  const body = (PLANE[plane.over] ?? plane).src ?? plane.over ?? plane.id;
+  if (vol.bulge && !ctx.vol[body]) { const f = makeVolume(ctx.whole?.[body] ?? alpha, w, h, vol); ctx.vol[body] = Object.assign((X, Y) => f(X - x0, Y - y0), { gentle: (X, Y) => f.gentle(X - x0, Y - y0) }); }
+  const full = vol.bulge ? ctx.vol[body] : null;
   const mean = ctx.mean[plane.over || plane.id] ?? .5;
   const thick = (x, y) => {
     if (!full) return 0;
@@ -242,8 +252,10 @@ export function buildPlane(plane, box, alpha, depth, space, skel, ctx) {
     const e = Math.max(0, Math.min(1, edge / PIN_PX)), es = e * e * (3 - 2 * e);
     let z = zAt(lx, ly) + thick(lx, ly);
     z = Math.min(z, EDGE_Z + (z - EDGE_Z) * es);
+    soft[v] = surfaceZ(plane, X, Y, mean, ctx) + (full ? vol.bulge / 2 * full.gentle(x0 + lx, y0 + ly) : 0);
     rest[v * 3] = space.x(X) * comp(z); rest[v * 3 + 1] = space.y(Y) * comp(z); rest[v * 3 + 2] = z;
     pin[v] = 1 - es;
+    paint[v] = lx < w && ly < h && alpha[ly * w + lx] > 40 ? 1 : 0;
     uvs[v * 2] = lx / w; uvs[v * 2 + 1] = ly / h;
     // normal from the relief (world units per px = space.s)
     const g = 6;
@@ -274,22 +286,22 @@ export function buildPlane(plane, box, alpha, depth, space, skel, ctx) {
     const a = vid[j * (nx + 1) + i], b = vid[j * (nx + 1) + i + 1], c = vid[(j + 1) * (nx + 1) + i], d = vid[(j + 1) * (nx + 1) + i + 1];
     idx.push(a, c, b, b, c, d);      // CCW seen from +z (y up, rows go down)
   }
-  return { rest, nrm, uvs, pin, wIdx, wVal, K, bones, indices: new Uint32Array(idx), count: nv };
+  return { rest, soft, nrm, uvs, pin, paint, wIdx, wVal, K, bones, indices: new Uint32Array(idx), count: nv };
 }
 
 // Skin one plane into the geometry's position / normal arrays.
 export function skin(pl, pos, nor) {
-  const { rest, nrm, pin, wIdx, wVal, K, bones, count } = pl;
+  const { rest, soft, nrm, pin, wIdx, wVal, K, bones, count } = pl;
   for (let v = 0; v < count; v++) {
-    const x = rest[v * 3], y = rest[v * 3 + 1], z = rest[v * 3 + 2];
+    const x = rest[v * 3], y = rest[v * 3 + 1], z = rest[v * 3 + 2], g = soft[v];
     const nx = nrm[v * 3], ny = nrm[v * 3 + 1], nz = nrm[v * 3 + 2];
     let px = 0, py = 0, pz = 0, qx = 0, qy = 0, qz = 0;
     for (let k = 0; k < K; k++) {
       const w = wVal[v * K + k];
       if (w < 1e-3) continue;
       const M = bones[wIdx[v * K + k]].world, r = M.r, t = M.t;
-      px += w * (r[0] * x + r[1] * y + r[2] * z + t[0]);
-      py += w * (r[3] * x + r[4] * y + r[5] * z + t[1]);
+      px += w * (r[0] * x + r[1] * y + r[2] * g + t[0]);
+      py += w * (r[3] * x + r[4] * y + r[5] * g + t[1]);
       pz += w * (r[6] * x + r[7] * y + r[8] * z + t[2]);
       qx += w * (r[0] * nx + r[1] * ny + r[2] * nz);
       qy += w * (r[3] * nx + r[4] * ny + r[5] * nz);

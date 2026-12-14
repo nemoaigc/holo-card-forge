@@ -8,7 +8,7 @@ import { ACTION, Facing, pitchLimit, STAND, VIEW, yawLimit } from '../src/facing
 import { Giant, configure as configureGiant } from '../src/giant.js';
 import { xform } from '../src/ik.js';
 import { configure as configureFlyer, Motion } from '../src/motion.js';
-import { configure as configureRig, makeSpace, makeVolume, press, PRESS, Skeleton } from '../src/rig.js';
+import { configure as configureRig, makeSpace, makeVolume, PLANES, press, PRESS, Skeleton } from '../src/rig.js';
 
 const DIR = new URL('../../../cards/pixi3d/', import.meta.url);
 const CARDS = readdirSync(DIR).filter(f => f.endsWith('.json')).map(f => [f.slice(0, -5), JSON.parse(readFileSync(new URL(f, DIR), 'utf8')).viewer]);
@@ -59,6 +59,20 @@ for (const [slug, v] of CARDS) test(`${slug}: no part ever turns out of its plan
   assert.equal(c.phase, 'out');
 });
 
+test('hands, forearms and upper arms are rigid pieces that overlap at the joint', () => {
+  const v = CARDS.find(c => c[0].startsWith('obelisk'))[1];
+  const inside = (P, [x, y]) => P.reduce((c, [xi, yi], i) => { const [xj, yj] = P.at(i - 1); return (yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi ? !c : c; }, false);
+  configureRig(v);
+  for (const side of ['l', 'r']) {
+    const of = b => PLANES.find(p => p.id === `arm_${side}:${side}_${b}`);
+    const head = b => v.bones.find(x => x[0] === `${side}_${b}`)[2];
+    for (const [a, b] of [['arm', 'fore'], ['fore', 'fist']]) {
+      assert.deepEqual(of(b).bones, [`${side}_${b}`]);
+      assert.ok(inside(of(a).poly, head(b)) && inside(of(b).poly, head(b)), `${side} ${b} joint is covered by both pieces`);
+    }
+  }
+});
+
 test('the character faces the camera in action and never shows its side', () => {
   assert.equal(yawLimit('action'), ACTION);
   assert.ok(pitchLimit('action', false) <= ACTION && pitchLimit('action', true) <= ACTION && pitchLimit('stand', false) <= VIEW);
@@ -80,6 +94,9 @@ test('a part is full in the middle and thins out to its edge', () => {
   const f = makeVolume(alpha, w, h, { radius: 130 });
   assert.ok(f(200, 200) > .95);
   assert.ok(f(42, 200) < .4);
+  // what a lean slides the paint by has no steep rim: at full slide (.35) it moves neighbours by far less than their distance
+  const s = 2 / 1352;
+  for (let x = 44; x < 356; x += 8) assert.ok(Math.abs(f.gentle(x + 8, 200) - f.gentle(x, 200)) * .06 * .35 / (8 * s) < .15);
   let last = 0;
   for (let x = 42; x <= 170; x += 8) { const t = f(x, 200); assert.ok(t >= last - 1e-6); last = t; }
 });

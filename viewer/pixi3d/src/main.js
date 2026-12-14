@@ -188,6 +188,7 @@ async function main() {
   // ---- the dragon: skinned depth planes ----
   const ctx = { mean: Object.fromEntries(meta.planes.map(x => [x.id, x.depth_mean])) };
   ctx.volume = { ...VOLUME, ...V.volume, ...(Q.has('volume') ? { bulge: Number(Q.get('volume')), gain: Number(Q.get('volume')) ? 1.5 : 1 } : {}) };   // ?volume=0: review, flat parts
+  for (const p of PLANES) if (p.src && ctx.mean[p.src] != null) ctx.mean[p.id] = ctx.mean[p.src];
   if (V.weights) ctx.field = makeField(V.weights, meta);      // weighted mesh (smooth joints) instead of cutouts
   if (V.weights && FIELDS) {
     ctx.fields = {};
@@ -196,7 +197,8 @@ async function main() {
       ctx.fields[id] = makeField({ ...V.weights, default: f.default ?? V.weights.default, default_blend: f.default_blend ?? V.weights.default_blend, regions }, meta);
     }
   }
-  const has = id => meta.planes.some(x => x.id === id);
+  const layerOf = p => p.src ?? p.id;                          // a rigid piece is cut from its layer
+  const has = id => meta.planes.some(x => x.id === layerOf(PLANES.find(p => p.id === id)));
   const skel = new Skeleton(space, ctx, has);
   const seed = Number(Q.get('seed')) || (Math.random() * 1e9) | 0;
   let motion;
@@ -218,12 +220,12 @@ async function main() {
   const planes = [];
   const shadowMat = new Material3D({ alphaMode: 'mask', alpha: 0, doubleSided: true });
   for (const p of PLANES) {
-    const m = meta.planes.find(x => x.id === p.id);
+    const L = layerOf(p), m = meta.planes.find(x => x.id === L);
     if (!m) continue;                  // this cache has the other plane set (rigid layers or rig segments)
-    let [img, nrm, px, dp] = await Promise.all([tex(`${DIR}${p.id}.png`), tex(`${DIR}${p.id}_n.png`), pixels(`${DIR}${p.id}.png`), pixels(`${DIR}${p.id}_d.png`)]);
-    // climb: stray bits of another part painted into this layer (forearm spikes in the torso) are cut out, so they
-    // cannot stay behind or stretch when that part swings far (viewer.climb.erase: layer → bones whose weight regions go)
-    const erase = MODE === 'climb' && V.climb?.erase?.[p.over || p.id];
+    let [img, nrm, px, dp] = await Promise.all([tex(`${DIR}${L}.png`), tex(`${DIR}${L}_n.png`), pixels(`${DIR}${L}.png`), pixels(`${DIR}${L}_d.png`)]);
+    // stray bits of another part painted into this layer (forearm spikes in the torso) are cut out, so they
+    // cannot stay behind or stretch when that part swings far (viewer.erase: layer → bones whose weight regions go)
+    const erase = V.erase?.[p.over || p.id];
     if (erase) {
       const [ox, oy] = meta.offset || [0, 0], [x0, y0] = m.box;
       const c = document.createElement('canvas'); c.width = px.w; c.height = px.h;
@@ -238,6 +240,19 @@ async function main() {
       const cut = g.getImageData(0, 0, px.w, px.h);
       dropScraps(cut); g.putImageData(cut, 0, 0);
       px = { w: px.w, h: px.h, d: cut.data };
+      img = Texture.from(c);
+    }
+    if (p.poly) {
+      (ctx.whole ??= {})[L] ??= channel(px, 3);
+      const [ox, oy] = meta.offset || [0, 0], [x0, y0] = m.box;
+      const c = document.createElement('canvas'); c.width = px.w; c.height = px.h;
+      const g = c.getContext('2d');
+      g.putImageData(new ImageData(new Uint8ClampedArray(px.d), px.w, px.h), 0, 0);
+      g.globalCompositeOperation = 'destination-in';
+      g.beginPath();
+      p.poly.forEach(([X, Y], i) => (i ? g.lineTo : g.moveTo).call(g, X + ox - x0, Y + oy - y0));
+      g.closePath(); g.fill();
+      px = { w: px.w, h: px.h, d: g.getImageData(0, 0, px.w, px.h).data };
       img = Texture.from(c);
     }
     const pl = buildPlane(p, m.box, channel(px, 3), channel(dp, 0), space, skel, ctx);
@@ -327,7 +342,8 @@ async function main() {
   window.__verts = planes.reduce((n, x) => n + x.pl.count, 0);
   if (Q.has('nomonster')) for (const x of planes) x.mesh.visible = x.caster.visible = false;   // review: the empty window
   const ONLY = Q.get('only')?.split(',');                                                     // review: ?only=arm_l,torso
-  const shown = x => !ONLY || ONLY.includes(x.p.over || x.p.id);
+  const baseOf = p => layerOf(p.over ? PLANES.find(q => q.id === p.over) : p);
+  const shown = x => !ONLY || ONLY.includes(baseOf(x.p));
   for (const x of planes) if (!shown(x)) x.mesh.visible = false;
   const eyeMats = planes.filter(x => x.p.id === eyePlane || x.p.over === eyePlane).map(x => x.mat);
   const clipped = [wallMat, bgMat, ...clippedExtra, ...planes.map(x => x.mat), ...(print ? [print.mat] : [])];
@@ -568,6 +584,31 @@ async function main() {
         return [...toScreen(toWorld(q, giantBox)), q[2]];
       },
       config: () => V,
+      // review: how far a plane's mesh is bent out of shape right now, over its painted triangles: the least and most
+      // any of them is scaled along some direction (1 = rigid; min <= 0 = folded over), and where (art px)
+      strain(id) {
+        const o = { min: 9, max: 0, bad: 0, n: 0 };
+        for (const x of planes) if (!x.p.over && layerOf(x.p) === id) {
+          const { rest: R, indices: I, uvs, paint } = x.pl, P = x.geometry.positions;
+          const box = meta.planes.find(q => q.id === id).box, [ox, oy] = meta.offset || [0, 0];
+          const e = (A, i, j, k) => A[i * 3 + k] - A[j * 3 + k];
+          for (let t = 0; t < I.length; t += 3) {
+            const [a, b, c] = [I[t], I[t + 1], I[t + 2]];
+            if (!(paint[a] || paint[b] || paint[c])) continue;
+            // F: rest triangle → posed triangle (2×2); its singular values are the scales along two directions
+            const r = [e(R, b, a, 0), e(R, c, a, 0), e(R, b, a, 1), e(R, c, a, 1)], q = [e(P, b, a, 0), e(P, c, a, 0), e(P, b, a, 1), e(P, c, a, 1)];
+            const D = r[0] * r[3] - r[1] * r[2];
+            const F = [(q[0] * r[3] - q[1] * r[2]) / D, (q[1] * r[0] - q[0] * r[1]) / D, (q[2] * r[3] - q[3] * r[2]) / D, (q[3] * r[0] - q[2] * r[1]) / D];
+            const det = F[0] * F[3] - F[1] * F[2], S = F.reduce((s, v) => s + v * v, 0), w = Math.sqrt(Math.max(0, S * S / 4 - det * det));
+            const hi = Math.sqrt(S / 2 + w), lo = det / hi;
+            const at = () => [Math.round(box[0] - ox + uvs[a * 2] * (box[2] - box[0])), Math.round(box[1] - oy + uvs[a * 2 + 1] * (box[3] - box[1]))];
+            o.n++; if (lo < .6 || hi > 1.6) o.bad++;
+            if (lo < o.min) { o.min = lo; o.minAt = at(); }
+            if (hi > o.max) { o.max = hi; o.maxAt = at(); }
+          }
+        }
+        return o;
+      },
       // review: the character's painted colours, unlit (what the print says), against the lit frame
       paint(on) {
         for (const l of [sun, rim]) { l.__i ??= l.intensity; l.intensity = on ? 0 : l.__i; }
