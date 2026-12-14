@@ -162,8 +162,10 @@ export class Climb extends Giant {
         'l_wing.rz': [[T.swap, 0], [T.push, -.12], [T.jam, -.15], [T.free, -.05], [T.top, -.12], [T.crouch, .06], [T.up, 0]],
         'r_wing.rz': [[T.swap, 0], [T.push, .12], [T.jam, .15], [T.free, .05], [T.top, .12], [T.crouch, -.06], [T.up, 0]],
         // arms while still deep: reaching up the shaft; thrown out to the sides in the leap
-        'l_arm.rz': [[1.4, 0], [2.4, -1.6], [T.off - .2, -1.6], [T.top, -.75], [T.crouch, -.25], [T.rise + .6, -.1], [T.up, 0]],
-        'r_arm.rz': [[1.6, 0], [2.7, 1.6], [T.off - .2, 1.6], [T.top, .75], [T.crouch, .25], [T.rise + .6, .1], [T.up, 0]],
+        'l_arm.rz': [[T.swap, 0], [1.55, -2.5], [2.3, -2.5], [T.slapL, -1.6], [T.off - .2, -1.6], [T.top, -.75], [T.crouch, -.25], [T.rise + .6, -.1], [T.up, 0]],
+        'r_arm.rz': [[T.swap, 0], [1.55, 2.5], [2.6, 2.5], [T.slapR, 1.6], [T.off - .2, 1.6], [T.top, .75], [T.crouch, .25], [T.rise + .6, .1], [T.up, 0]],
+        // and the forearms folded in over the hole, so no fist passes through the card beside it
+        'l_fore.rz': [[T.swap, 0], [1.55, -.8], [T.slapL, -.8], [T.off - .2, 0]], 'r_fore.rz': [[T.swap, 0], [1.55, .8], [T.slapR, .8], [T.off - .2, 0]],
         // legs drawn up in the leap, knees out; the squat also shortens them (thigh.rx)
         'l_thigh.rz': [[T.load, 0], [T.off, -K * .7], [T.top, -K], [T.land, -K * .5]], 'r_thigh.rz': [[T.load, 0], [T.off, K * .7], [T.top, K], [T.land, K * .5]],
         'l_shin.rz': [[T.load, 0], [T.off, K], [T.top, K * 1.4], [T.land, K * .7]], 'r_shin.rz': [[T.load, 0], [T.off, -K], [T.top, -K * 1.4], [T.land, -K * .7]],
