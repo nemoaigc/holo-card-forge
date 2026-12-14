@@ -109,6 +109,40 @@ svg.i{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:var(--ic
 .rule.r{background:linear-gradient(90deg,var(--material-dim),transparent)}
 [data-tone="light"] .rule{display:none}
 
+/* 3D 召唤：卡名条上的入口，叠在墙上的 PixiJS 帧 */
+.act{display:flex;align-items:center;gap:22px}
+.act .stat{padding-bottom:0}
+.sum3d{pointer-events:auto;position:relative;overflow:hidden;flex:none;height:38px;padding:0 18px 0 13px;display:inline-flex;align-items:center;gap:7px;border-radius:999px;
+  color:var(--material);font:600 14px/1 var(--font-cjk);letter-spacing:.24em;text-indent:.12em;
+  background:var(--panel-bg);box-shadow:inset 0 0 0 1.5px var(--material);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);cursor:pointer;
+  animation:sumBreath 2.8s ease-in-out infinite;transition:transform var(--dur) var(--ease)}
+.sum3d svg{width:19px;height:19px}
+.sum3d:hover,.sum3d:focus-visible{transform:translateY(-1px)}
+.sum3d:active{transform:scale(.96)}
+@keyframes sumBreath{
+  0%,100%{box-shadow:inset 0 0 0 1.5px var(--material),0 0 0 0 color-mix(in srgb,var(--material) 0%,transparent)}
+  50%{box-shadow:inset 0 0 0 1.5px var(--material),0 0 18px 2px color-mix(in srgb,var(--material) 55%,transparent)}}
+/* 第一次见到这张卡的召唤：一道光扫过按钮 */
+.sum3d.hello::after{content:"";position:absolute;inset:-2px;pointer-events:none;
+  background:linear-gradient(105deg,transparent 30%,rgba(255,244,214,.85) 48%,rgba(255,244,214,.85) 52%,transparent 70%);
+  transform:translateX(-120%);animation:sumSweep 1.1s var(--ease) 1.1s 2 both}
+@keyframes sumSweep{to{transform:translateX(120%)}}
+.s3d{position:absolute;inset:0;z-index:40;background:rgba(var(--scrim),.35);animation:s3dIn var(--dur) var(--ease) both}
+@keyframes s3dIn{from{opacity:0}to{opacity:1}}
+.s3d iframe{position:absolute;inset:0;width:100%;height:100%;border:0;background:transparent;color-scheme:normal}
+.s3d-bar{position:absolute;top:calc(env(safe-area-inset-top,0px) + 14px);left:16px;right:16px;display:flex;justify-content:space-between;pointer-events:none}
+.s3d .ico{pointer-events:auto;width:40px;height:40px;display:grid;place-items:center;border-radius:var(--r-ctl);color:var(--fg);background:var(--panel-bg);
+  box-shadow:inset 0 0 0 1px var(--line-2);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);cursor:pointer}
+.s3d .ico svg{width:20px;height:20px}
+.s3d .ico:hover,.s3d .ico:focus-visible{box-shadow:inset 0 0 0 1px var(--accent)}
+.s3d-wait{position:absolute;left:50%;top:50%;width:120px;height:1px;margin-left:-60px;overflow:hidden;background:var(--line);font:12px var(--mono);color:var(--mut);text-align:center}
+.s3d-wait::after{content:"";position:absolute;inset:0;width:40%;background:var(--material);animation:s3dWait 1.1s var(--ease) infinite}
+.s3d-wait:not(:empty){height:auto;overflow:visible;background:none}
+.s3d-wait:not(:empty)::after{display:none}
+@keyframes s3dWait{from{transform:translateX(-100%)}to{transform:translateX(250%)}}
+html.s3d-on{overflow:hidden}
+html.s3d-on :is(.stage,.summon,.panel,.top,.hint,.status){visibility:hidden}
+
 /* ---------- 右侧面板 ---------- */
 .panel{position:absolute;right:12px;top:12px;bottom:12px;width:348px;z-index:10;display:flex;flex-direction:column;
   background:var(--panel-bg);backdrop-filter:blur(var(--panel-blur)) saturate(1.3);-webkit-backdrop-filter:blur(var(--panel-blur)) saturate(1.3);
@@ -260,7 +294,8 @@ svg.i{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:var(--ic
   .status{left:14px;top:56px}
   [data-tone="light"] .summon{color:var(--on-wall);text-shadow:0 1px 12px rgba(10,20,35,.55)}
   [data-tone="light"] .summon .nm-ja,[data-tone="light"] .stars{color:var(--on-wall);opacity:.85}
-  .summon{left:0;right:0;bottom:auto;top:390px;padding:0 16px;background:none!important;flex-direction:column;align-items:center;gap:8px}
+  .summon{left:0;right:0;bottom:auto;top:386px;padding:0 16px;background:none!important;flex-direction:column;align-items:center;gap:6px}
+  .act{gap:16px}
   .rule{display:none}
   .nm{font-size:22px;max-width:calc(100vw - 32px)}
   [data-tone="light"] .nm{font-size:26px}
@@ -295,7 +330,7 @@ svg.i{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:var(--ic
 }
 
 @media (prefers-reduced-motion:reduce){
-  .stage.rise,.summon.in{animation:none}
+  .stage.rise,.summon.in,.s3d,.sum3d,.sum3d.hello::after{animation:none}
   .loader{display:none!important}
   .wall i{transition:none}
   *{transition:none!important}

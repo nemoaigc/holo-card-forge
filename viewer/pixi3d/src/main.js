@@ -4,13 +4,15 @@
 // ?finish=common|secret  ?seed=n  ?renderer=webgl|webgpu  ?spine=1 (local Spine data only)  ?capture=1  ?pose=rx,ry  ?relit=0
 // ?mode=climb (a giant with viewer.climb): click plays the skeletal climb out of the window, click again replays;
 // drag turns the card
-import { Container3D, DirectionalLight, Geometry3D, Material3D, Mesh3D, PlaneGeometry, View3D } from '@pixi/3d';
+import { Box, Container3D, DirectionalLight, Geometry3D, Material3D, Mesh3D, PlaneGeometry, View3D } from '@pixi/3d';
 import { BloomEffect } from '@pixi/3d/extras';
 import { Application, Assets, Texture } from 'pixi.js';
 import { Particles } from './particles.js';
 import { foilBit, windowClipBit } from './holo.js';
 import { configure as configureFlyer, Motion } from './motion.js';
-import { buildPlane, CAM_Z, CARD_W, configure as configureRig, makeField, makeSpace, PLANES, Skeleton, skin } from './rig.js';
+import { Facing, pitchLimit, yawLimit } from './facing.js';
+import { xform } from './ik.js';
+import { buildPlane, CAM_Z, CARD_W, configure as configureRig, makeField, makeSpace, PLANES, Skeleton, skin, VOLUME } from './rig.js';
 
 const Q = new URLSearchParams(location.search);
 const SLUG = location.hash.slice(1) || Q.get('card') || 'blue-eyes-white-dragon';
@@ -20,6 +22,9 @@ const JOB = `../../cards/jobs/${SLUG}/`;
 const DIR = `${JOB}layers/pixi3d/`;
 const CAPTURE = Q.has('capture');
 const MODE = Q.get('mode') || '';
+// ?embed=1: inside the v3 viewer (an overlay frame): no bar, transparent ground, plays the summon at once,
+// the parent posts 'replay'
+const EMBED = Q.has('embed');
 const D = .6;                                  // window recess depth (world units; card width = 2)
 const DEG = Math.PI / 180;
 // share of the painted colour the dragon shows unlit; the rest comes from the lights (keeps the printed tone)
@@ -54,6 +59,23 @@ function pixels(url) {
   });
 }
 const channel = (px, k) => { const o = new Uint8Array(px.w * px.h); for (let i = 0; i < o.length; i++) o[i] = px.d[i * 4 + k]; return o; };
+
+// what a cut leaves behind: pieces smaller than 2% of the layer, cut off from the rest, go too
+function dropScraps({ data, width: w, height: h }) {
+  const id = new Int32Array(w * h), size = [0], stack = [];
+  for (let s = 0; s < id.length; s++) {
+    if (id[s] || data[s * 4 + 3] <= 8) continue;
+    const k = size.length; size.push(0); id[s] = k; stack.push(s);
+    while (stack.length) {
+      const p = stack.pop(), x = p % w;
+      size[k]++;
+      for (const [q, ok] of [[p - 1, x > 0], [p + 1, x < w - 1], [p - w, p >= w], [p + w, p < id.length - w]])
+        if (ok && !id[q] && data[q * 4 + 3] > 8) { id[q] = k; stack.push(q); }
+    }
+  }
+  const min = size.reduce((a, b) => a + b, 0) * .02;
+  for (let p = 0; p < id.length; p++) if (id[p] === 0 || size[id[p]] < min) data[p * 4 + 3] = 0;
+}
 
 async function main() {
   const stage = document.getElementById('stage');
@@ -94,7 +116,11 @@ async function main() {
   app.stage.addChild(view);
   const particles = new Particles(app.stage, dpr);
   const cam = view.camera;
-  cam.fov = 28;
+  // a screen narrower than the scene keeps its width in view: below aspect FIT_AR (per card, viewer.fit_ar, or
+  // viewer.climb.fit_ar for the climb; ?fitar= to tune) the vertical field of view opens up
+  const FIT_AR = Number(Q.get('fitar')) || (MODE === 'climb' && V.climb ? V.climb.fit_ar : V.fit_ar) || .9;
+  const fit = f => { const a = stage.clientWidth / Math.max(1, stage.clientHeight); return a >= FIT_AR ? f : 2 * Math.atan(Math.tan(f * DEG / 2) * FIT_AR / a) / DEG; };
+  cam.fov = fit(28);
   cam.position.set(0, 0, CAM_Z);
   cam.lookAt({ x: 0, y: 0, z: 0 });
   const camTarget = { x: 0, y: 0, z: 0 };
@@ -161,15 +187,18 @@ async function main() {
 
   // ---- the dragon: skinned depth planes ----
   const ctx = { mean: Object.fromEntries(meta.planes.map(x => [x.id, x.depth_mean])) };
+  ctx.volume = { ...VOLUME, ...V.volume, ...(Q.has('volume') ? { bulge: Number(Q.get('volume')), gain: Number(Q.get('volume')) ? 1.5 : 1 } : {}) };   // ?volume=0: review, flat parts
+  for (const p of PLANES) if (p.src && ctx.mean[p.src] != null) ctx.mean[p.id] = ctx.mean[p.src];
   if (V.weights) ctx.field = makeField(V.weights, meta);      // weighted mesh (smooth joints) instead of cutouts
   if (V.weights && FIELDS) {
     ctx.fields = {};
     for (const [id, f] of Object.entries(FIELDS)) {
-      const regions = V.weights.regions.filter(r => (f.keep ? f.keep.includes(r.bone) : true) && !(f.drop || []).includes(r.bone));
+      const regions = V.weights.regions.filter(r => (f.keep ? f.keep.includes(r.bone) : true) && !(f.drop || []).includes(r.bone)).map(r => f.as?.[r.bone] ? { ...r, bone: f.as[r.bone] } : r);
       ctx.fields[id] = makeField({ ...V.weights, default: f.default ?? V.weights.default, default_blend: f.default_blend ?? V.weights.default_blend, regions }, meta);
     }
   }
-  const has = id => meta.planes.some(x => x.id === id);
+  const layerOf = p => p.src ?? p.id;                          // a rigid piece is cut from its layer
+  const has = id => meta.planes.some(x => x.id === layerOf(PLANES.find(p => p.id === id)));
   const skel = new Skeleton(space, ctx, has);
   const seed = Number(Q.get('seed')) || (Math.random() * 1e9) | 0;
   let motion;
@@ -177,7 +206,7 @@ async function main() {
   if (CLIMB) {
     const [{ configure }, { Climb, configure: configureClimb }] = await Promise.all([import('./giant.js'), import('./climb.js')]);
     configure(V); configureClimb(V);
-    motion = new Climb(skel, seed, space, CAM_Z);
+    motion = new Climb(skel, seed, space);
   } else if (V.motion === 'giant') {
     const { Giant, configure } = await import('./giant.js');
     configure(V);
@@ -191,12 +220,12 @@ async function main() {
   const planes = [];
   const shadowMat = new Material3D({ alphaMode: 'mask', alpha: 0, doubleSided: true });
   for (const p of PLANES) {
-    const m = meta.planes.find(x => x.id === p.id);
+    const L = layerOf(p), m = meta.planes.find(x => x.id === L);
     if (!m) continue;                  // this cache has the other plane set (rigid layers or rig segments)
-    let [img, nrm, px, dp] = await Promise.all([tex(`${DIR}${p.id}.png`), tex(`${DIR}${p.id}_n.png`), pixels(`${DIR}${p.id}.png`), pixels(`${DIR}${p.id}_d.png`)]);
-    // climb: stray bits of another part painted into this layer (forearm spikes in the torso) are cut out, so they
-    // cannot stay behind or stretch when that part swings far (viewer.climb.erase: layer → bones whose weight regions go)
-    const erase = MODE === 'climb' && V.climb?.erase?.[p.over || p.id];
+    let [img, nrm, px, dp] = await Promise.all([tex(`${DIR}${L}.png`), tex(`${DIR}${L}_n.png`), pixels(`${DIR}${L}.png`), pixels(`${DIR}${L}_d.png`)]);
+    // stray bits of another part painted into this layer (forearm spikes in the torso) are cut out, so they
+    // cannot stay behind or stretch when that part swings far (viewer.erase: layer → bones whose weight regions go)
+    const erase = V.erase?.[p.over || p.id];
     if (erase) {
       const [ox, oy] = meta.offset || [0, 0], [x0, y0] = m.box;
       const c = document.createElement('canvas'); c.width = px.w; c.height = px.h;
@@ -208,6 +237,21 @@ async function main() {
         r.poly.forEach(([X, Y], i) => (i ? g.lineTo : g.moveTo).call(g, X + ox - x0, Y + oy - y0));
         g.closePath(); g.fill();
       }
+      const cut = g.getImageData(0, 0, px.w, px.h);
+      dropScraps(cut); g.putImageData(cut, 0, 0);
+      px = { w: px.w, h: px.h, d: cut.data };
+      img = Texture.from(c);
+    }
+    if (p.poly) {
+      (ctx.whole ??= {})[L] ??= channel(px, 3);
+      const [ox, oy] = meta.offset || [0, 0], [x0, y0] = m.box;
+      const c = document.createElement('canvas'); c.width = px.w; c.height = px.h;
+      const g = c.getContext('2d');
+      g.putImageData(new ImageData(new Uint8ClampedArray(px.d), px.w, px.h), 0, 0);
+      g.globalCompositeOperation = 'destination-in';
+      g.beginPath();
+      p.poly.forEach(([X, Y], i) => (i ? g.lineTo : g.moveTo).call(g, X + ox - x0, Y + oy - y0));
+      g.closePath(); g.fill();
       px = { w: px.w, h: px.h, d: g.getImageData(0, 0, px.w, px.h).data };
       img = Texture.from(c);
     }
@@ -298,13 +342,14 @@ async function main() {
   window.__verts = planes.reduce((n, x) => n + x.pl.count, 0);
   if (Q.has('nomonster')) for (const x of planes) x.mesh.visible = x.caster.visible = false;   // review: the empty window
   const ONLY = Q.get('only')?.split(',');                                                     // review: ?only=arm_l,torso
-  const shown = x => !ONLY || ONLY.includes(x.p.over || x.p.id);
+  const baseOf = p => layerOf(p.over ? PLANES.find(q => q.id === p.over) : p);
+  const shown = x => !ONLY || ONLY.includes(baseOf(x.p));
   for (const x of planes) if (!shown(x)) x.mesh.visible = false;
   const eyeMats = planes.filter(x => x.p.id === eyePlane || x.p.over === eyePlane).map(x => x.mat);
   const clipped = [wallMat, bgMat, ...clippedExtra, ...planes.map(x => x.mat), ...(print ? [print.mat] : [])];
   const clipWin = [aL, aT, aL + aW, aT - aH];
   const [rL, rT, rW, rH] = space.artRect, clipArt = [rL, rT, rL + rW, rT - rH];
-  let ringS = 1, showMonster = true, behindOnly = 0;
+  let selfLit = DRAGON_SELF, ringS = 1, showMonster = true, behindOnly = 0;
   const updateClip = () => {
     // card rotation R = Rz·Ry·Rx (Euler XYZ); world → local is Rᵀ. Columns of R from the node's world matrix.
     const m = card.getGlobalTransform ? card.getGlobalTransform() : card.worldTransform;
@@ -347,6 +392,14 @@ async function main() {
   let lastInput = -1e9;
   // climb mode: drag turns the card (it stays where it is left for a while), a click without a drag plays / replays
   const drag = { on: false, x: 0, y: 0, moved: 0 };
+  // how far the view may turn right now (facing.js), and the character's own turn toward the camera
+  const facing = new Facing();
+  const phaseOf = () => CLIMB ? { rest: 'card', climb: 'action', out: 'stand' }[motion.phase]
+    : motion.plan?.name === 'summon' || motion.plan?.name === 'recall' ? 'action' : motion.mode === 'out' ? 'stand' : 'card';
+  const limitView = () => {
+    const ph = phaseOf(), y = yawLimit(ph), p = pitchLimit(ph, motion.tilt > .1);
+    rot.ty = Math.max(-y, Math.min(y, rot.ty)); rot.tx = Math.max(-p, Math.min(p, rot.tx));
+  };
   stage.addEventListener('pointerdown', e => {
     if (!CLIMB) return;
     drag.on = true; drag.x = e.clientX; drag.y = e.clientY; drag.moved = 0;
@@ -360,8 +413,7 @@ async function main() {
       if (!drag.on) return;
       const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
       drag.x = e.clientX; drag.y = e.clientY; drag.moved += Math.abs(dx) + Math.abs(dy);
-      const px = motion.tilt > .1 ? 12 : 35;          // the flat table only tips a little (the giant stands on it)
-      rot.ty = Math.max(-50, Math.min(50, rot.ty + dx * .25)); rot.tx = Math.max(-px, Math.min(px, rot.tx + dy * .2));
+      rot.ty += dx * .25; rot.tx += dy * .2; limitView();
       lastInput = performance.now() + 4000;
       return;
     }
@@ -378,26 +430,37 @@ async function main() {
       const a = (motion.camK != null ? 1 - .55 * motion.camK : 1) * (CLIMB ? .5 : 1);     // a planar giant is kept nearly face-on
       rot.tx = Math.sin(now / 1500) * 8 * a; rot.ty = Math.sin(now / 2100) * 18 * a;
     }
+    if (!pose) limitView();
     const k = 1 - Math.exp(-dt * 7);
     rot.x += (rot.tx - rot.x) * k; rot.y += (rot.ty - rot.y) * k;
-    // a giant striking at the viewer turns the card face-on (a planar arm swung forward reads as paper at a yaw)
+    const ph = phaseOf();
     if (CLIMB) {
-      // climb: the card tilts back flat (motion.tilt), the drag turns the whole table about the vertical; the giant's
-      // box stands upright on it (motion.box) once he is in the hole
+      // climb: the card tilts back flat (motion.tilt), the drag turns the whole table about the vertical. The giant's
+      // frame stands on the card at motion.box.foot (card y), upright in the world whatever the card's tilt, and turns
+      // about his own vertical toward the camera (before he is in the hole: the identity, he is the print)
+      motion.yaw = facing.step(dt, rot.y, ph, motion.shaft ? 1 : 0, motion.faceOn || 0) * DEG;
       stand.rotation.set(0, rot.y * DEG, 0);
       card.rotation.set(-(motion.tilt || 0) + rot.x * DEG, 0, 0);
-      // standing on the card he keeps turning toward the viewer as the table is dragged round (about his own vertical,
-      // through his body): a flat body seen face-on, never edge-on
-      const bx = motion.box, py = motion.faceY ?? 0, fk = motion.faceK || 0;
-      yawBox.position.set(0, py, 0); yawBox.rotation.set(0, 0, -rot.y * DEG * .8 * fk);
-      giantBox.rotation.set(bx.rx, 0, 0); giantBox.position.set(bx.x, bx.y - py, bx.z);
+      motion.lean = (motion.tilt || 0) - rot.x * DEG;
+    } else {
+      const out = smoothstep((motion.P[2] - .08) / .35);
+      const yaw = facing.step(dt, rot.y, ph, out, motion.faceOn || 0) * DEG, [px, , pz] = motion.P;
+      card.rotation.set(rot.x * DEG, rot.y * DEG, 0);
+      yawBox.position.set(px, 0, pz); yawBox.rotation.set(0, yaw, 0); giantBox.position.set(-px, 0, -pz);
+    }
+    motion.spine?.update(dt);
+    motion.step(dt);
+    // turning himself round he leans into it a little, in the plane
+    if (ph === 'stand') skel.byId.root.rz += Math.max(-.03, Math.min(.03, facing.v * -.0006));
+    skel.update();
+    if (CLIMB) {
+      const bx = motion.box;
+      yawBox.position.set(0, bx.foot, 0); yawBox.rotation.set(bx.rx, 0, 0);
+      giantBox.rotation.set(0, bx.yaw, 0); giantBox.position.set(-bx.z0 * Math.sin(bx.yaw), -bx.depth, -bx.z0 * Math.cos(bx.yaw));
       for (const m of standWalls) m.visible = !motion.shaft;
       for (const m of shaft) m.visible = !!motion.shaft;
       if (window.__shaftMat) window.__shaftMat.emissive.strength = .5 + (motion.flashOut ?? 0) * 2.2;
-    } else card.rotation.set(rot.x * DEG, rot.y * DEG * (1 - .75 * (motion.faceOn || 0)), 0);
-    motion.spine?.update(dt);
-    motion.step(dt);
-    skel.update();
+    }
     for (const x of print && print.mesh.visible ? [...planes, print] : planes) {
       skin(x.pl, x.geometry.positions, x.geometry.normals);
       x.geometry.attributes.aPosition.buffer.update();
@@ -421,7 +484,7 @@ async function main() {
       const [a, b] = V.summon_fade || [.15, .55], u = Math.max(0, Math.min(1, (motion.P[2] - a) / (b - a)));
       const k = motion.fadeK ?? u * u * (3 - 2 * u);
       x.mat.data.baseColor = [1, 1, 1, k];
-      if (x.mat.emissive) x.mat.emissive.strength = DRAGON_SELF * k;
+      if (x.mat.emissive) x.mat.emissive.strength = selfLit * k;
       x.mesh.visible = showMonster && shown(x) && k > .002;
     }
     const flash = motion.flashOut ?? motion.flash;
@@ -433,19 +496,29 @@ async function main() {
       camTarget.x = tw[0]; camTarget.y = tw[1]; camTarget.z = tw[2];
       cam.position.set(tw[0] + motion.shake.x * .03, tw[1] + v.dist * Math.sin(p) + motion.shake.y * .03, tw[2] + v.dist * Math.cos(p));
       cam.lookAt(camTarget);
-      cam.fov = v.fov - 2.2 * (motion.fovKick || 0);
+      cam.fov = fit(v.fov - 2.2 * (motion.fovKick || 0));
       card.position.set(0, 0, -.02 * motion.jolt);
-    } else if (motion.camK == null) cam.position.set(motion.shake.x * .03, motion.shake.y * .03, CAM_Z);
+    } else if (motion.camK == null) { cam.position.set(motion.shake.x * .03, motion.shake.y * .03, CAM_Z); cam.fov = fit(28); }
     else {
       // giant: the camera sinks and looks up while he is out (low angle); impacts kick the field of view
       const k = smoothstep(motion.camK);
       cam.position.set(motion.shake.x * .03, motion.shake.y * .03 - LOW.y * k, CAM_Z - LOW.back * k);
       camTarget.y = LOW.look * k; camTarget.x = 0; camTarget.z = 0;
       cam.lookAt(camTarget);
-      cam.fov = 28 + LOW.fov * k - 2.2 * motion.fovKick;
+      cam.fov = fit(28 + LOW.fov * k - 2.2 * motion.fovKick);
       card.position.y = -.025 * motion.jolt;
     }
     updateClip();
+    // the shadow map's box: the fitted default reads the rest geometry, so a body that has climbed or flown out of it
+    // lost its shadow along a straight line across the chest
+    {
+      const lo = [-1.1, -1.5, -.2], hi = [1.1, 1.5, .2];
+      for (const b of skel.bones) {
+        const w = toWorld(xform(b.world, b.pivot), giantBox);
+        for (let i = 0; i < 3; i++) { lo[i] = Math.min(lo[i], w[i] - .55); hi[i] = Math.max(hi[i], w[i] + .55); }
+      }
+      sun.shadow.bounds = new Box({ x: lo[0], y: lo[1], z: lo[2] }, { x: hi[0], y: hi[1], z: hi[2] });
+    }
     if (motion.events?.length) for (const ev of motion.events.splice(0)) spawnImpact(ev);
     particles.update(dt, toScreen);
     // the sun drifts a little so the scales keep catching light even when the card is still
@@ -500,7 +573,8 @@ async function main() {
     window.cap = {
       motion, rot,
       step(dt, n = 1) { for (let i = 0; i < n; i++) frame(dt, 0); app.render(); },
-      setRot(x, y) { rot.x = rot.tx = x; rot.y = rot.ty = y; },
+      setRot(x, y) { rot.tx = x; rot.ty = y; limitView(); rot.x = rot.tx; rot.y = rot.ty; },
+      facing,
       poke: () => motion.poke(), trigger: (n, A) => motion.trigger(n, A, 1),
       auto(on) { motion.auto = on; },
       pose(p) { motion.pose = p; },          // review: hold cutout joints at fixed angles (rad), null to release
@@ -510,6 +584,38 @@ async function main() {
         return [...toScreen(toWorld(q, giantBox)), q[2]];
       },
       config: () => V,
+      // review: how far a plane's mesh is bent out of shape right now, over its painted triangles: the least and most
+      // any of them is scaled along some direction (1 = rigid; min <= 0 = folded over), and where (art px)
+      strain(id) {
+        const o = { min: 9, max: 0, bad: 0, n: 0 };
+        for (const x of planes) if (!x.p.over && layerOf(x.p) === id) {
+          const { rest: R, indices: I, uvs, paint } = x.pl, P = x.geometry.positions;
+          const box = meta.planes.find(q => q.id === id).box, [ox, oy] = meta.offset || [0, 0];
+          const e = (A, i, j, k) => A[i * 3 + k] - A[j * 3 + k];
+          for (let t = 0; t < I.length; t += 3) {
+            const [a, b, c] = [I[t], I[t + 1], I[t + 2]];
+            if (!(paint[a] || paint[b] || paint[c])) continue;
+            // F: rest triangle → posed triangle (2×2); its singular values are the scales along two directions
+            const r = [e(R, b, a, 0), e(R, c, a, 0), e(R, b, a, 1), e(R, c, a, 1)], q = [e(P, b, a, 0), e(P, c, a, 0), e(P, b, a, 1), e(P, c, a, 1)];
+            const D = r[0] * r[3] - r[1] * r[2];
+            const F = [(q[0] * r[3] - q[1] * r[2]) / D, (q[1] * r[0] - q[0] * r[1]) / D, (q[2] * r[3] - q[3] * r[2]) / D, (q[3] * r[0] - q[2] * r[1]) / D];
+            const det = F[0] * F[3] - F[1] * F[2], S = F.reduce((s, v) => s + v * v, 0), w = Math.sqrt(Math.max(0, S * S / 4 - det * det));
+            const hi = Math.sqrt(S / 2 + w), lo = det / hi;
+            const at = () => [Math.round(box[0] - ox + uvs[a * 2] * (box[2] - box[0])), Math.round(box[1] - oy + uvs[a * 2 + 1] * (box[3] - box[1]))];
+            o.n++; if (lo < .6 || hi > 1.6) o.bad++;
+            if (lo < o.min) { o.min = lo; o.minAt = at(); }
+            if (hi > o.max) { o.max = hi; o.maxAt = at(); }
+          }
+        }
+        return o;
+      },
+      // review: the character's painted colours, unlit (what the print says), against the lit frame
+      paint(on) {
+        for (const l of [sun, rim]) { l.__i ??= l.intensity; l.intensity = on ? 0 : l.__i; }
+        view.environment.intensity = on ? 0 : .95;
+        selfLit = on ? 1 : DRAGON_SELF;
+        for (const x of planes) if (x.p.fade !== 'out') x.mat.emissive.strength = selfLit;
+      },
       // review: hide / show the monster (the ring check renders the same instant with the background only)
       behind(on) { behindOnly = on ? 1 : 0; },
       monster(on) { showMonster = on; for (const x of planes) if (x.p.fade !== 'out') x.mesh.visible = on; },   // shadows stay: the comparison is about the body itself
@@ -524,9 +630,25 @@ async function main() {
   } else {
     app.ticker.add(t => frame(Math.min(t.deltaMS, 50) / 1000, performance.now()));
   }
+  if (EMBED) {
+    // replay: the climb starts over; a flyer / giant already out is called back in first, then summoned again
+    let again = 0;
+    const replay = () => {
+      clearTimeout(again); rot.tx = rot.ty = 0; lastInput = performance.now();
+      if (CLIMB) return motion.start();
+      if (motion.mode === 'out') { motion.toggle(); again = setTimeout(() => { if (motion.mode !== 'out') motion.toggle(); }, 1800); }
+      else motion.toggle();
+    };
+    addEventListener('message', e => { if (e.origin === location.origin && e.data?.hcf === 'replay') replay(); });
+    setTimeout(replay, 450);
+    parent.postMessage({ hcf: 's3d', state: 'ready', renderer: app.renderer.name }, location.origin);
+  }
   // fps probe for perf runs
   window.__fps = { frames: 0, t0: performance.now() };
   app.ticker.add(() => { window.__fps.frames++; });
 }
 
-main().catch(e => { console.error(e); document.getElementById('err').textContent = e.message; window.captureError = e.message; });
+main().catch(e => {
+  console.error(e); document.getElementById('err').textContent = e.message; window.captureError = e.message;
+  if (EMBED) parent.postMessage({ hcf: 's3d', state: 'error', message: e.message }, location.origin);
+});

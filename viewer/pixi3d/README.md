@@ -30,19 +30,37 @@ python3 pipeline/serve.py --port 8798                  # http://127.0.0.1:8798/v
 切卡：`#slug` 或 `?card=slug`（默认青眼）。点击：召唤 / 收回。
 
 `?mode=climb`（巨神兵，需配置 `viewer.climb`）：卡片平放，巨神兵从窗口"洞"里爬上来。点击卡片播放，再点从头重播；拖拽转动（平放后只绕竖直轴转，俯仰限 ±12°）。
-- 卡片后倒约 76°，镜头俯角约 30°；窗口成为地上的洞（深 `shaft_depth`，远壁贴 `layers/window/background`，两侧壁延续边缘像素，越深越暗）。巨神兵的部件平面立在卡上，与卡面垂直、面向镜头（`giantBox` 绕 x 转 90°），沿竖直方向升起。
+- 卡片后倒约 76°，镜头俯角 31° → 13°；窗口成为地上的洞（深 `shaft_depth`，远壁贴 `layers/window/background`，两侧壁延续边缘像素，越深越暗）。巨神兵始终在世界里竖直站立，不随卡面倾斜，并绕自己的竖轴朝向镜头。
 - 卡面以下的部分只在洞口范围内可见：硬裁剪，边缘约 1.5 px 抗锯齿（`holo.js` windowClip），越深越暗（`clipShade`）。没有半透明淡入。
-- 手臂：在身体平面内两节 IK（`ik.js` `solveInPlane`，膝上扶手时允许平面外摆动）；腿：矢状面两节 IK；跪姿的大腿按膝盖目标点瞄准，小腿垂入洞内。目标钉在洞口两侧卡面、前沿、洞前卡面、膝盖上；限位见 `viewer.climb.limits`。
+- 手臂和腿都是身体平面内的两节 IK（`ik.js` `solveInPlane`），目标不在平面上时部件整体平移，不倾斜。目标钉在洞口两侧卡面、落脚点、膝盖上；限位见 `viewer.climb.limits`（只有 `rz`）。
 - 手臂要从肩甲下大幅抬起，所以这个模式下躯干层和手臂层各用自己的权重场（`viewer.climb.fields`），躯干层里画着的前臂碎片按区域裁掉（`viewer.climb.erase`），静止画面不变。
-- 编排约 10.4 s：卡片后倒、窗内身体沉入黑暗 → 洞里透光扬尘 → 左右手先后拍在洞口两侧 → 双臂撑起，头冠先露 → 肩膀卡在洞口左右挤 → 上身出洞，右膝跪上前沿 → 左脚踏上卡面 → 右脚跟上，蹲伏喘息 → 双手扶膝站起 → 落定轻震，镜头回到可交互角度 → giant 套件随机待机。卡片保持平放：人物立回竖卡会横躺，平放时绕竖直轴转动也不会露出平面侧边以外的东西。
+- 编排约 10.4 s：卡片后倒、窗内身体沉入黑暗 → 洞里透光扬尘 → 左右手先后拍在洞口两侧 → 双臂撑起，头冠先露 → 肩膀卡在洞口左右挤 → 上身出洞，屈肘蓄力 → 撑跃出洞（脚底高过卡面后才前移，不穿卡）→ 双膝外展深蹲落地，双拳按膝喘息 → 站起 → giant 套件随机待机。
 - 窗环：静止时显示印刷原像素（`print_ring`），开始后 0.4 s 内淡出；召唤模式同样适用。
 - 评审：`node viewer/pixi3d/tools/climb.mjs frames|ring|joints|perf`，`python3 viewer/pixi3d/tools/climb_ring_check.py <ring 输出目录>`。
 
-参数：`?finish=common|secret` `?seed=n` `?renderer=webgl|webgpu` `?pose=rx,ry` `?spine=1` `?capture=1` `?relit=0`（不显示受光版，对照用） `?print=0`（窗环不显示印刷像素，对照用） `?only=torso,arm_l`（只显示这些层，评审用）
+## 平面部件的规则（所有卡）
+
+部件是画出来的平面，一旦朝镜头倾斜就露馅。以下规则由引擎保证，行为和配置照常写 `rx` / `ry`：
+
+- **不出平面**（`rig.js` `flatten`）：骨骼只绕平面法线转。`rx`（前倾后仰）、`ry`（转头）改画成平面内的样子：按余弦缩短、最多 10%，浮雕在自身上滑动，前倾下压、后仰上提。
+- **朝向**（`facing.js`）：召唤、爬出、收回时视角限 ±15°，角色正对镜头；站定后视角偏 15° 以内角色不动，超出的部分角色自己转回去，途中最多看到 25°。再往外拖只有卡片在转（到 ±50°）。
+- **厚度**（`rig.js` `makeVolume`）：每个部件是浮雕网格，深度图加深，中间饱满、向轮廓边缘收薄。`viewer.volume: { bulge, radius, gain }` 可按卡调，`bulge: 0` 关闭。法线仍取原深度图，光照和印刷色调不变。
+- 测试：`npm test`（遍历 `cards/pixi3d/*.json`）。评审：`node viewer/pixi3d/tools/angles.mjs views|tone <输出目录> [--card <slug>]`。
+
+参数：`?volume=0`（平板部件，对照用） `?finish=common|secret` `?seed=n` `?renderer=webgl|webgpu` `?pose=rx,ry` `?spine=1` `?capture=1` `?relit=0`（不显示受光版，对照用） `?print=0`（窗环不显示印刷像素，对照用） `?only=torso,arm_l`（只显示这些层，评审用）
 
 `?spine=1` 只在本机存在 `viewer/spine/` 运行时与 `cards/jobs/<slug>/spine/` 导出时生效，否则回退自写骨骼。
 
 评审渲染：`node viewer/pixi3d/tools/capture.mjs frames|closeups|sweep|side|perf [--card <slug>]`（需 playwright；特写点位和扫描关节读配置的 `viewer.review`）。
+
+## 在 v3 主界面里召唤
+
+`viewer/`（v3）打开一张卡时，若它在 `viewer/pixi3d/cards.json` 里、且 `layers/pixi3d/layers.json` 存在，卡名条出现召唤按钮。点它在同一界面叠一层 `pixi3d/?embed=1#<slug>`：巨人有 `viewer.climb` 时走 `mode=climb`，其余飞出。PixiJS 包和纹理只在点击后加载，返回即移除（释放 GPU 上下文）。手机返回手势也能退出。
+
+- `?embed=1`：去掉工具条，背景透明，加载完自动召唤；父页面 `postMessage({hcf:'replay'})` 重播；就绪、出错时向父页面回报 `{hcf:'s3d', state}`。
+- 竖屏时视场按宽度放大（`FIT_AR`），卡宽不出屏。
+- 新增带 3D 的卡要写进 `cards.json`（`pipeline/tests/test_pixi3d_index.py` 对照 `cards/pixi3d/*.json`）。
+- 局域网：`python3 pipeline/serve.py --port 8803 --host 0.0.0.0`。非 localhost 的 http 不是安全上下文，没有 WebGPU，自动用 WebGL2。
 
 ## 加一张新卡
 

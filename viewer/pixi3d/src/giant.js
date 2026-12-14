@@ -88,8 +88,8 @@ const BEHAVIOURS = {
       // fist grows on top of the perspective so the strike reads head-on
       [`${arm}.rz`]: [[0, 0], [w, out * .22 * A], [s, -out * .6 * A], [hold, -out * .55 * A], [d, 0]],
       [`${arm}.rx`]: [[0, 0], [w, .18 * A], [s, -.72 * A], [hold, -.66 * A], [d, 0]],
-      [`${fist}.sc`]: [[0, 0], [w, -.04], [s, .5 * A], [hold, .44 * A], [d, 0]],
-      [`${fore}.sc`]: [[0, 0], [s, .08 * A], [hold, .06 * A], [d, 0]],
+      [`${fist}.sc`]: [[0, 0], [w, -.04], [s, .36 * A], [hold, .31 * A], [d, 0]],
+      [`${fore}.sc`]: [[0, 0], [s, .18 * A], [hold, .15 * A], [d, 0]],
       // forearm and fist lifted off the body plane toward the camera, so a slight yaw does not flatten the arm
       [`${fore}.tz`]: [[0, 0], [s, .12 * A], [hold, .11 * A], [d, 0]],
       [`${fist}.tz`]: [[0, 0], [s, .16 * A], [hold, .14 * A], [d, 0]],

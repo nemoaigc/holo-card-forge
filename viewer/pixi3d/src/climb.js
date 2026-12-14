@@ -1,25 +1,26 @@
 // Climb (?mode=climb, viewer.climb): the card is laid flat on the table and the giant hauls himself up out of the
 // art window as out of a hole in the ground, with his own skeleton.
 //
-// Why flat: with the card upright, climbing out is a motion toward the camera, and a planar body can only turn in
-// its own plane. Lying the card down turns that motion into the planes' own vertical: the body planes stand upright
-// on the card (main.js giantBox, rx 90°) and rise through the hole; arms push down on the card beside the hole in
-// the plane of the body. Only the knee and the steps onto the card come toward the viewer, seen from above.
+// Why flat: with the card upright, climbing out is a motion toward the camera, and a body made of painted planes can
+// only move in its own plane. Lying the card down turns that motion into the planes' own vertical: the body stands
+// upright in the world (whatever the card's tilt), faces the camera, and rises through the hole.
 //
-// One rig, one body (the weighted mesh of rig.js). The root is keyed (rise, roll, lean, forward); arms are 3D
-// two-bone IK, legs sagittal two-bone IK (ik.js), targets pinned to the card: the strips beside the hole, the
-// hole's front lip, the card in front of it, the knees. Joint limits from viewer.climb.limits. Arms swing far out
-// from under the shoulder pads, so in this mode the torso and arm layers weigh by their own fields
-// (viewer.climb.fields, main.js) and the torso drops the forearm bits painted into it (viewer.climb.erase).
+// Nothing here tilts a plane (rig.js flatten): no lean toward the viewer, no knee coming at the camera. The body is
+// heavy through what the plane allows: it hauls itself up on both arms, sinks on bent elbows, launches, lands in a
+// wide squat with the knees out to the sides, the shoulders pressed down into the trunk and the fists on the knees,
+// then straightens. The way from the hole to the card in front is the leap: the whole frame slides forward (foot).
+//
+// One rig, one body (the weighted mesh of rig.js). The root is keyed (rise, roll, forward); arms and legs are in-plane
+// two-bone IK (ik.js), hands pinned to the card strips beside the hole, feet to the stance, fists to the knees. Joint
+// limits from viewer.climb.limits. Arms swing far out from under the shoulder pads, so in this mode the torso and arm
+// layers weigh by their own fields (viewer.climb.fields, main.js) and the torso drops the forearm bits painted into it
+// (viewer.climb.erase).
 //
 // Occlusion is main.js's window clip: below the card plane only what is seen through the hole shows, cut hard
-// with a ~1.5 px ramp, and darkened with depth (shade). Sequence: the card tips back while the body in the window
-// sinks into the dark (then, unseen, the box turns upright under the hole), light and dust rise, a hand and then
-// the other slap down beside the hole, the arms push, the crown and head come up, the shoulders jam and wriggle
-// through, a knee comes onto the lip, the other foot steps onto the card, he crouches and pants, pushes up on his
-// knees, stands; the giant kit (giant.js) then carries on with its idle behaviours, standing on the flat card.
+// with a ~1.5 px ramp, and darkened with depth (shade). He stays over the hole until his soles are above the card.
+// The giant kit (giant.js) then carries on with its idle behaviours, standing on the flat card.
 import { Giant } from './giant.js';
-import { solveInPlane, solvePlanar, orient, xform, invXform, V } from './ik.js';
+import { level, solveInPlane, xform } from './ik.js';
 import { lerp, smooth } from './motion.js';
 
 let C = {};
@@ -59,15 +60,10 @@ const ramp = (keys, t) => {        // eased piecewise ramp (weights, camera): no
   }
   return keys[keys.length - 1][1];
 };
-const wrap = a => Math.atan2(Math.sin(a), Math.cos(a));
-const clampTo = (x, l) => l ? Math.max(l[0], Math.min(l[1], x)) : x;
-const rotXZ = (x, z) => {
-  const cx = Math.cos(x), sx = Math.sin(x), cz = Math.cos(z), sz = Math.sin(z);
-  return [cz, -sz * cx, sz * sx, sz, cz * cx, -cz * sx, 0, sx, cx];   // Rz · Rx
-};
-
 const REST_VIEW = { pitch: 0, dist: 7.3, target: [0, 0, 0], fov: 28 };
-const IDENT = { rx: 0, x: 0, y: 0, z: 0 };
+// his frame on the card (applied by main.js): foot = card y where his plane meets the card, rx = lean that stands him
+// upright, yaw = his turn toward the camera, depth / z0 = the giant-space height and depth that sit on that line
+const IDENT = { rx: 0, foot: 0, yaw: 0, depth: 0, z0: 0 };
 
 export class Climb extends Giant {
   constructor(skel, seed, space) {
@@ -75,16 +71,13 @@ export class Climb extends Giant {
     this.space = space;
     const [L, T, W, H] = space.win;
     this.hole = { L, T, R: L + W, B: T - H };
-    const z0 = skel.byId.chest.pivot[2];          // the body plane's depth (root itself rides no plane)
-    const y0 = C.plane_y ?? this.hole.B + .3, depth = C.start_depth ?? 1.5;
-    // the upright box: giant (x, y up, z toward the viewer) → card (x, −z, y) + (0, y0 + z0, −depth)
-    this.RISE = { rx: Math.PI / 2, x: 0, y: y0 + z0, z: -depth };
-    this.y0 = y0;
+    this.z0 = skel.byId.chest.pivot[2];          // the body plane's depth (root itself rides no plane)
+    this.y0 = C.plane_y ?? this.hole.B + .3; this.depth = C.start_depth ?? 1.5;
     this.chains = {
-      l_arm: { upper: 'l_arm', lower: 'l_fore', end: 'l_fist' },
-      r_arm: { upper: 'r_arm', lower: 'r_fore', end: 'r_fist' },
-      l_leg: { upper: 'l_thigh', lower: 'l_shin', end: 'l_foot', planar: true },
-      r_leg: { upper: 'r_thigh', lower: 'r_shin', end: 'r_foot', planar: true },
+      l_arm: { upper: 'l_arm', lower: 'l_fore', end: 'l_fist', pole: [-1, -.6] },
+      r_arm: { upper: 'r_arm', lower: 'r_fore', end: 'r_fist', pole: [1, -.6] },
+      l_leg: { upper: 'l_thigh', lower: 'l_shin', end: 'l_foot', pole: [-1, 0], shift: 0 },
+      r_leg: { upper: 'r_thigh', lower: 'r_shin', end: 'r_foot', pole: [1, 0], shift: 0 },
     };
     for (const ch of Object.values(this.chains)) ch.endRest = Array.from(skel.byId[ch.end].pivot);
     // standing height: the soles (lowest foot point) on the card
@@ -95,19 +88,21 @@ export class Climb extends Giant {
   reset() {
     this.phase = 'rest'; this.u = 0;
     this.tilt = 0; this.view = { ...REST_VIEW }; this.box = { ...IDENT }; this.shaft = false;
-    this.shade = null; this.ringK = 1; this.fadeK = 0; this.camK = 0; this.debug = {}; this.faceK = 0; this.faceY = 0;
+    this.shade = null; this.ringK = 1; this.fadeK = 0; this.camK = 0; this.debug = {};
     this.acts = []; this.plan = null; this.mode = 'in';
     this.skel.reset();
   }
 
-  // the stance he ends in (the giant kit's 'out' pose, giant-local): soles on the card, a little in front of the hole
-  get out() {
-    if (!this.RISE) return {};
-    return { ty: -this.RISE.z - this.sole, tz: C.stand_forward ?? .6 };
-  }
+  // the stance he ends in (the giant kit's 'out' pose, giant-local): soles on the card; forward is the frame's job
+  get out() { return this.depth ? { ty: this.depth - this.sole } : {}; }
+  place(forward) { return { rx: this.lean ?? this.tilt, foot: this.y0 - forward, yaw: this.yaw || 0, depth: this.depth, z0: this.z0 }; }
 
-  // card-local point → giant (box) space of the upright box
-  g([x, y, z]) { const b = this.RISE; return [x - b.x, z - b.z, -(y - b.y)]; }
+  // card-local point → giant space of the upright frame
+  g([x, y, z]) {
+    const b = this.box, c = Math.cos(b.rx), s = Math.sin(b.rx), v = y - b.foot;
+    const Y = c * v + s * z, Z = c * z - s * v, cy = Math.cos(b.yaw), sy = Math.sin(b.yaw);
+    return [cy * x - sy * Z, Y + b.depth, sy * x + cy * Z + b.z0];
+  }
 
   poke() { this.start(); }
   toggle() { this.start(); }
@@ -123,90 +118,89 @@ export class Climb extends Giant {
 
   // ---- the choreography (seconds from the click)
   build() {
-    const h = this.hole, out = this.out, y0 = this.y0;
+    const h = this.hole, up = this.out.ty, y0 = this.y0;
     const T = { tip: 1.3, swap: 1.05, light: 1.25, peek: 2.9, slapL: 3.2, slapR: 3.6, push: 4.3, jam: 4.55, free: 5.1,
-      chest: 5.75, knee: 6.35, over: 6.95, step: 7.45, out2: 7.85, crouch: 8.0, rise: 9.0, up: 10.0, end: 10.4, ...(C.times || {}) };
+      chest: 5.75, load: 6.3, off: 6.75, top: 7.1, land: 7.5, crouch: 7.75, rise: 8.9, up: 9.95, end: 10.4, ...(C.times || {}) };
     this.T = T;
-    const sL = h.L - (C.strip ?? .14), sR = h.R + (C.strip ?? .14), lip = h.B - .02;
-    const stand = [0, out.ty, out.tz];
-    const crouchTy = out.ty - (C.crouch ?? .8);
+    const sL = h.L - (C.strip ?? .14), sR = h.R + (C.strip ?? .14), fwd = C.stand_forward ?? .6;
+    const low = up - (C.crouch ?? .34), K = C.knee_out ?? .55;
     return {
       dur: T.end,
       // standing card: the body sinks back and down into the window while the card tips
       sink: { ty: [[0, 0], [.2, .02], [T.swap, -.35]], tz: [[0, 0], [.2, .02], [T.swap, -1.5]] },
-      // upright box (giant-local): rise (ty), forward (tz), roll (rz), lean (rx, top toward the viewer)
+      // upright frame (giant-local): rise (ty), roll (rz); forward: the frame slides toward the viewer once the soles
+      // are above the card
       root: {
         ty: [[T.swap, -.95], [T.light, -.95], [2.3, .3], [T.peek, .5], [T.slapL, .55], [T.slapR, .6], [4.05, .86], [T.push, 1.02], [T.jam, 1.08],
-          [4.75, 1.1], [T.free, 1.32], [T.chest, 1.95], [T.knee, 2.05], [T.over, 2.45], [T.step, crouchTy - .02], [T.out2, crouchTy + .03],
-          [T.crouch, crouchTy], [T.rise, crouchTy + .02], [9.55, out.ty - .25], [T.up, out.ty + .015], [T.end, out.ty]],
-        tz: [[T.swap, 0], [T.free, 0], [T.chest, .12], [T.knee, .22], [T.over, .45], [T.step, .52], [T.out2, .62], [T.crouch, out.tz - .03], [T.up, out.tz]],
+          [4.75, 1.1], [T.free, 1.32], [T.chest, 1.98], [T.load, 1.78], [T.off, up - .25], [T.top, up + .22], [T.land, up - .1], [T.crouch, low],
+          [8.1, low + .03], [T.rise, low], [T.up - .35, up - .06], [T.up, up + .012], [T.end, up]],
         rz: [[T.swap, 0], [T.slapL, .05], [T.slapR, -.04], [T.push, .02], [4.45, .11], [4.62, -.1], [4.8, .08], [4.95, -.04], [T.free, 0],
-          [T.knee, -.05], [T.over, .04], [T.step, -.03], [T.crouch, 0]],
-        rx: [[T.swap, 0], [T.peek, -.04], [T.push, .08], [T.free, .04], [T.chest, .1], [T.knee, .18], [T.over, .14], [T.step, .2],
-          [T.crouch, .55], [T.rise, .6], [9.5, .25], [T.up, 0]],
+          [T.chest, -.03], [T.load, .02], [T.off, 0], [T.land, -.02], [T.crouch, 0]],
       },
+      forward: [[T.off - .03, 0], [T.land, fwd]],
       ik: {
-        // hands: up the hole, over the lip, slap down on the card strip beside the hole and push; once he kneels they
-        // let go, and from the crouch they hold the knees while he stands
-        l_arm: { w: [[2.0, 0], [2.6, 1], [T.knee, 1], [T.over, 0], [T.out2, 0], [T.crouch + .2, 1], [T.rise + .3, 1], [T.rise + .75, 0]],
-          pole: [-1, -.6], to: [
-            [2.6, [h.L + .3, y0, -.5]], [2.95, [h.L + .02, y0, .2]], [3.1, [sL, y0 - .1, .32]], [T.slapL, [sL, y0 - .1, .16]],
-            [T.knee, [sL, y0 - .1, .16]], [T.crouch + .2, 'knee:l'], [T.up, 'knee:l']] },
-        r_arm: { w: [[2.35, 0], [2.95, 1], [T.knee, 1], [T.over, 0], [T.out2, 0], [T.crouch + .2, 1], [T.rise + .3, 1], [T.rise + .75, 0]],
-          pole: [1, -.6], to: [
-            [2.95, [h.R - .3, y0, -.5]], [3.35, [h.R - .02, y0, .2]], [3.5, [sR, y0 - .1, .32]], [T.slapR, [sR, y0 - .1, .16]],
-            [T.knee, [sR, y0 - .1, .16]], [T.crouch + .2, 'knee:r'], [T.up, 'knee:r']] },
-        // left foot: up out of the hole and onto the card in front; right foot (the kneeling leg's): out once he is up
-        l_leg: { w: [[T.over - .1, 0], [T.over + .15, 1], [T.end, 1]], to: [
-          [T.over + .15, [-.16, y0 - .02, -.05]], [7.2, [-.18, y0 - .2, .42]], [T.step, [-.2, -.98, .14]],
-          [T.end, 'stand:l']] },
-        r_leg: { w: [[T.step - .05, 0], [T.step + .15, 1], [T.end, 1]], to: [
-          [T.step + .15, [.16, lip - .08, .12]], [7.65, [.18, lip - .25, .4]], [T.out2, [.2, -.95, .14]], [T.end, 'stand:r']] },
+        // hands: up the hole, over the lip, slap down on the card strip beside the hole, haul and then throw the body
+        // up; in the squat the fists rest on the knees
+        l_arm: { w: [[2.0, 0], [2.6, 1], [T.off - .2, 1], [T.off, 0], [T.land + .05, 0], [T.crouch + .3, 1], [T.rise + .1, 1], [T.rise + .6, 0]],
+          to: [[2.6, [h.L + .3, y0, -.5]], [2.95, [h.L + .02, y0, .2]], [3.1, [sL, y0 - .1, .32]], [T.slapL, [sL, y0 - .1, .16]],
+            [T.off, [sL, y0 - .1, .16]], [T.land, 'knee:l'], [T.up, 'knee:l']] },
+        r_arm: { w: [[2.35, 0], [2.95, 1], [T.off - .2, 1], [T.off, 0], [T.land + .05, 0], [T.crouch + .3, 1], [T.rise + .1, 1], [T.rise + .6, 0]],
+          to: [[2.95, [h.R - .3, y0, -.5]], [3.35, [h.R - .02, y0, .2]], [3.5, [sR, y0 - .1, .32]], [T.slapR, [sR, y0 - .1, .16]],
+            [T.off, [sR, y0 - .1, .16]], [T.land, 'knee:r'], [T.up, 'knee:r']] },
+        // feet: tucked in the air (fk), on the card from the landing on
+        l_leg: { w: [[T.land - .12, 0], [T.land, 1], [T.end, 1]], to: [[0, 'stand:l'], [T.end, 'stand:l']] },
+        r_leg: { w: [[T.land - .12, 0], [T.land, 1], [T.end, 1]], to: [[0, 'stand:r'], [T.end, 'stand:r']] },
       },
-      // the kneeling leg: the knee comes up over the lip and settles on it (thigh aimed at a card point), the shin
-      // hanging into the hole behind it
-      kneel: { side: 'r', w: [[T.chest, 0], [T.knee, 1], [T.step, 1], [T.step + .15, 0]], to: [
-        [T.chest, [.14, y0 - .05, -.2]], [6.1, [.15, h.B + .02, .16]], [T.knee, [.15, lip - .04, .1]], [T.step, [.15, lip - .04, .1]]] },
       fk: {
-        'head.rx': [[T.swap, 0], [T.peek, -.25], [T.slapR, -.12], [T.push, .05], [T.jam, -.08], [T.free, .1], [T.chest, -.1], [T.knee, .18],
-          [T.step, .22], [T.crouch, .26], [T.rise, .2], [9.6, -.05], [T.up, -.1], [T.end, 0]],
-        'head.ry': [[T.swap, 0], [T.slapL, -.15], [T.slapR, .15], [T.push, 0], [4.5, -.08], [4.8, .08], [T.free, 0], [T.knee, -.1], [T.step, .08], [T.crouch, 0]],
-        'chest.rx': [[T.swap, 0], [T.push, .06], [T.free, .02], [T.crouch, .08], [T.rise, .08], [T.up, 0]],
-        'l_wing.rz': [[T.swap, 0], [T.push, -.12], [T.jam, -.15], [T.free, -.05], [T.crouch, .04], [T.up, 0]],
-        'r_wing.rz': [[T.swap, 0], [T.push, .12], [T.jam, .15], [T.free, .05], [T.crouch, -.04], [T.up, 0]],
-        // arms while still deep: reaching up the shaft
-        'l_arm.rz': [[1.4, 0], [2.4, -1.6], [T.knee, -1.6], [T.over, -.3], [7.6, 0]], 'r_arm.rz': [[1.6, 0], [2.7, 1.6], [T.knee, 1.6], [T.over, .3], [7.6, 0]],
+        // leans (rx) are drawn in the plane: shorter, pressed down (rig.js flatten)
+        'root.rx': [[T.swap, 0], [T.push, .1], [T.free, .04], [T.load, .3], [T.off, -.05], [T.top, 0], [T.crouch, .5], [T.rise, .5], [T.up - .3, .1], [T.up, 0]],
+        'chest.ty': [[T.swap, 0], [T.push, .02], [T.chest, 0], [T.load, -.06], [T.off, .05], [T.top, .02], [T.crouch, -.12], [T.rise, -.13], [T.up - .2, .015], [T.end, 0]],
+        'head.rx': [[T.swap, 0], [T.peek, -.25], [T.slapR, -.12], [T.push, .05], [T.jam, -.08], [T.free, .1], [T.chest, -.15], [T.load, .25],
+          [T.off, -.25], [T.land, .1], [T.crouch, .35], [T.rise, .3], [T.up - .4, -.05], [T.up, -.15], [T.end, 0]],
+        'head.ry': [[T.swap, 0], [T.slapL, -.15], [T.slapR, .15], [T.push, 0], [4.5, -.08], [4.8, .08], [T.free, 0], [T.chest, -.1], [T.load, 0], [T.crouch, 0]],
+        'head.ty': [[T.land, 0], [T.crouch, -.05], [T.rise, -.05], [T.up - .2, 0]],
+        'l_wing.rz': [[T.swap, 0], [T.push, -.12], [T.jam, -.15], [T.free, -.05], [T.top, -.12], [T.crouch, .06], [T.up, 0]],
+        'r_wing.rz': [[T.swap, 0], [T.push, .12], [T.jam, .15], [T.free, .05], [T.top, .12], [T.crouch, -.06], [T.up, 0]],
+        // arms while still deep: reaching up the shaft; thrown out to the sides in the leap
+        'l_arm.rz': [[T.swap, 0], [1.55, -2.5], [2.3, -2.5], [T.slapL, -1.6], [T.off - .2, -1.6], [T.top, -.75], [T.crouch, -.25], [T.rise + .6, -.1], [T.up, 0]],
+        'r_arm.rz': [[T.swap, 0], [1.55, 2.5], [2.6, 2.5], [T.slapR, 1.6], [T.off - .2, 1.6], [T.top, .75], [T.crouch, .25], [T.rise + .6, .1], [T.up, 0]],
+        // and the forearms folded in over the hole, so no fist passes through the card beside it
+        'l_fore.rz': [[T.swap, 0], [1.55, -.8], [T.slapL, -.8], [T.off - .2, 0]], 'r_fore.rz': [[T.swap, 0], [1.55, .8], [T.slapR, .8], [T.off - .2, 0]],
+        // legs drawn up in the leap, knees out; the squat also shortens them (thigh.rx)
+        'l_thigh.rz': [[T.load, 0], [T.off, -K * .7], [T.top, -K], [T.land, -K * .5]], 'r_thigh.rz': [[T.load, 0], [T.off, K * .7], [T.top, K], [T.land, K * .5]],
+        'l_shin.rz': [[T.load, 0], [T.off, K], [T.top, K * 1.4], [T.land, K * .7]], 'r_shin.rz': [[T.load, 0], [T.off, -K], [T.top, -K * 1.4], [T.land, -K * .7]],
       },
-      // planted hands and feet keep a world attitude (giant space): [rx, rz]
+      // planted hands and feet keep an in-plane attitude (giant space, rz)
       plant: {
-        l_fist: { w: [[3.0, 0], [T.slapL, 1], [T.knee, 1], [T.over, 0], [T.crouch + .2, .5], [T.up, 0]], rot: [0, -.8] },
-        r_fist: { w: [[3.4, 0], [T.slapR, 1], [T.knee, 1], [T.over, 0], [T.crouch + .2, .5], [T.up, 0]], rot: [0, .8] },
-        l_foot: { w: [[7.2, 0], [T.step, 1], [T.end, 1]], rot: [0, 0] },
-        r_foot: { w: [[7.6, 0], [T.out2, 1], [T.end, 1]], rot: [0, 0] },
+        l_fist: { w: [[3.0, 0], [T.slapL, 1], [T.off - .2, 1], [T.top, 0]], rz: -.8 },
+        r_fist: { w: [[3.4, 0], [T.slapR, 1], [T.off - .2, 1], [T.top, 0]], rz: .8 },
+        l_foot: { w: [[T.top, 0], [T.land, 1], [T.end, 1]], rz: 0 },
+        r_foot: { w: [[T.top, 0], [T.land, 1], [T.end, 1]], rz: 0 },
       },
       tilt: [[0, 0], [.15, 0], [T.tip, (C.tilt ?? 76) * Math.PI / 180]],
       view: [[0, REST_VIEW], [.15, REST_VIEW],
-        [T.tip, { pitch: 33, dist: 7.8, target: [0, -.1, .1], fov: 28 }],
-        [T.peek, { pitch: 32, dist: 7.4, target: [0, y0, .35], fov: 28 }],
-        [T.chest, { pitch: 28, dist: 8.2, target: [0, y0 - .1, 1.0], fov: 28 }],
-        [T.crouch, { pitch: 24, dist: 8.8, target: [0, -.6, 1.0], fov: 28 }],
-        [T.up, { pitch: 18, dist: 9.4, target: [0, -.7, 1.6], fov: 28 }],
-        [T.end + .8, { pitch: 16, dist: 9.4, target: [0, -.7, 1.65], fov: 28 }]],
+        [T.tip, { pitch: 31, dist: 7.8, target: [0, -.1, .1], fov: 28 }],
+        [T.peek, { pitch: 28, dist: 7.4, target: [0, y0, .35], fov: 28 }],
+        [T.chest, { pitch: 22, dist: 8.2, target: [0, y0 - .1, .9], fov: 28 }],
+        [T.top, { pitch: 17, dist: 9.2, target: [0, -.5, 1.4], fov: 28 }],
+        [T.crouch, { pitch: 15, dist: 9.0, target: [0, -.7, 1.3], fov: 28 }],
+        [T.up, { pitch: 14, dist: 9.4, target: [0, -.7, 1.6], fov: 28 }],
+        [T.end + .8, { pitch: 13, dist: 9.4, target: [0, -.7, 1.65], fov: 28 }]],
       // standing card: the window goes dark (all below the card plane), then the hole's own depth shading
       dark: [[0, 0], [.2, 0], [T.swap - .1, 1]],
-      breath: [[0, 0], [T.step, 0], [T.crouch, 1], [T.rise, 1], [T.up, .3], [T.end, 0]],
+      breath: [[0, 0], [T.land, 0], [T.crouch, 1], [T.rise, 1], [T.up, .3], [T.end, 0]],
       glow: [[0, 0], [T.light, .6], [T.peek, 1], [T.slapR, .6], [T.jam, 1], [T.free, .5], [T.crouch, .7], [T.rise, .4], [T.up, 1], [T.end, .6]],
       flash: [[0, 0], [T.swap, 0], [T.light + .3, .9], [2.4, .35], [T.peek, .15], [T.jam, .3], [T.free, 0]],
       fade: [[0, 0], [T.swap, 0], [T.swap + .01, 1]],
       ring: [[0, 1], [.06, 1], [.4, 0]],
-      tremor: [[T.light, 2.4, .02], [T.push, T.free, .05], [T.rise + .1, T.up - .2, .025]],
+      tremor: [[T.light, 2.4, .02], [T.push, T.free, .05], [T.load, T.off, .04], [T.rise + .1, T.up - .2, .025]],
       events: [
         [T.light + .1, 'impact', { at: 'rim', s: .12, dust: 26, flash: .3 }],
         [T.slapL, 'impact', { at: 'l_fist', s: .45, dust: 12 }], [T.slapR, 'impact', { at: 'r_fist', s: .5, dust: 12 }],
         [4.45, 'impact', { at: 'rim', s: .3, dust: 10 }], [4.8, 'impact', { at: 'rim', s: .3, dust: 10 }],
-        [T.knee, 'impact', { at: 'r_shin_k', s: .45, dust: 10 }],
-        [T.step, 'impact', { at: 'l_foot', s: .5, dust: 14 }], [T.out2, 'impact', { at: 'r_foot', s: .45, dust: 12 }],
-        [T.up + .05, 'impact', { at: 'feet', s: .45, dust: 18, flash: .12, kick: .25 }],
+        [T.off - .2, 'impact', { at: 'rim', s: .35, dust: 18 }],
+        [T.land, 'impact', { at: 'feet', s: 1, dust: 44, spark: 8, flash: .2, kick: .5 }],
+        [T.up + .05, 'impact', { at: 'feet', s: .2, dust: 8 }],
       ],
     };
   }
@@ -218,8 +212,8 @@ export class Climb extends Giant {
         this.ringK = 0; this.fadeK = 1;
         const A = this.cp;                                         // camera settles to its interactive angle
         this.u += dt; this.view = ramp(A.view, this.u);
-        this.faceK = Math.min(1, (this.faceK || 0) + dt / 1.2);           // turn toward the viewer, eased in
-        this.faceY = this.y0 - this.R.x[5];                                  // card y of his body plane
+        const R = this.skel.byId.root;                               // steps toward the viewer walk his frame along the card
+        this.box = this.place((C.stand_forward ?? .6) + R.tz); R.tz = 0;
       } else { this.t += dt; this.ringK = 1; }
       return;
     }
@@ -229,7 +223,6 @@ export class Climb extends Giant {
     for (const [i, ev] of A.events.entries()) if (!this.fired.has(i) && u >= ev[0]) {
       this.fired.add(i);
       const spec = { kind: ev[1], ...ev[2] };
-      if (spec.at === 'r_shin_k') { delete spec.at; spec.card = A.kneel.to.at(-1)[1]; }
       this.events.push(spec);
       const ang = this.r() * Math.PI * 2, s = spec.s || 0;
       this.shake.vx += Math.cos(ang) * s * .9; this.shake.vy += Math.sin(ang) * s * .9 - s * .5;
@@ -273,55 +266,48 @@ export class Climb extends Giant {
       this.debug = { u: +u.toFixed(2), phase: 'sink' };
       return;
     }
-    this.box = { ...this.RISE }; this.shaft = true;
+    this.box = this.place(ramp(A.forward, u)); this.shaft = true;
     this.shade = [C.shade ?? .05, .25, 2.6];
-    const breath = ramp(A.breath, u), bt = Math.sin(this.t * 2 * Math.PI / 1.5);
+    const breath = ramp(A.breath, u), squat = ramp([[this.T.land, 0], [this.T.crouch, 1], [this.T.rise, 1], [this.T.up, 0]], u), bt = Math.sin(this.t * 2 * Math.PI / 1.5);
     root.ty = spline(A.root.ty, u) + breath * .012 * bt;
-    root.tz = spline(A.root.tz, u); root.rz = spline(A.root.rz, u); root.rx = spline(A.root.rx, u);
+    root.rz = spline(A.root.rz, u);
     this.P = [root.tx, root.ty, root.tz];
     for (const key in A.fk) { const [b, ch] = key.split('.'); if (B[b]) B[b][ch] += spline(A.fk[key], u); }
     B.chest.sc = 1 + (.006 + .022 * breath) * bt;
     B.head.rx += .05 * breath * bt;
-    sk.update();
     const errs = {};
-    // the kneeling knee: the thigh aims its knee at a card point, the shin hangs straight down behind it
-    const kn = A.kneel, kw = ramp(kn.w, u);
-    if (kw > 1e-4) {
-      const th = B[`${kn.side}_thigh`], shin = B[`${kn.side}_shin`];
-      const tgt = this.g(spline(kn.to, u));
-      const P = invXform(th.p.world, tgt);
-      const a = Math.atan2(P[2] - th.pivot[2], P[1] - th.pivot[1]), r0 = Math.atan2(shin.pivot[2] - th.pivot[2], shin.pivot[1] - th.pivot[1]);
-      const rx = clampTo(wrap(a - r0), lim[th.id]?.rx);
-      th.rx = lerp(th.rx, rx, kw);
-      shin.rx = lerp(shin.rx, clampTo(-th.rx - (B.root.rx || 0) + .15, lim[shin.id]?.rx), kw);
-      sk.update();
-    }
-    const knee = side => {
-      const s = B[`${side}_shin`], k = xform(s.p.world, s.pivot);
-      return [k[0] + (side === 'l' ? .05 : -.05), k[1] + .17, k[2] + .06];     // giant space, just above the knee cap
+    for (const id of ['l_thigh', 'r_thigh']) B[id].rx = -.45 * squat;       // the squat shortens the thighs a little
+    sk.update();
+    const knee = side => {                  // giant space: where the wrist sits when the fist rests on the knee
+      const k = xform(B[`${side}_shin`].world, B[`${side}_shin`].pivot);
+      return [k[0] + (side === 'l' ? -.03 : .03), k[1] + .23, B.root.pivot[2] + this.chains.l_arm.endRest[2] + .06];
     };
-    const standAt = side => {               // the final stance's ankle (giant space), rest pose under the out root
-      const f = B[`${side}_foot`].pivot, o = this.out;
-      return [f[0], f[1] + o.ty, f[2] + o.tz];
+    const standAt = side => {               // the final stance's ankle, rest pose under the out root
+      const f = B[`${side}_foot`].pivot;
+      return [f[0], f[1] + this.out.ty, f[2]];
     };
     for (const name of ['l_leg', 'r_leg', 'l_arm', 'r_arm']) {
-      const spec = A.ik[name], ch = this.chains[name];
-      const w = ramp(spec.w, u);
+      const spec = A.ik[name], ch = this.chains[name], w = ramp(spec.w, u);
       if (w <= 1e-4) continue;
-      const tgt = this.target(spec.to, u, knee, standAt);
-      const from = xform(B[ch.end].p.world, B[ch.end].pivot);
-      const goal = [lerp(from[0], tgt[0], w), lerp(from[1], tgt[1], w), lerp(from[2], tgt[2], w)];
-      const s = (ch.planar ? solvePlanar : solveInPlane)(sk, { ...ch, pole: spec.pole || ch.pole, swing: u > this.T.over }, goal, lim);
-      const Ub = B[ch.upper], Lb = B[ch.lower];
-      [Ub.rx, Ub.ry, Ub.rz] = s.upper; [Lb.rx, Lb.ry, Lb.rz] = s.lower;
+      const tgt = this.target(spec.to, u, knee, standAt), Ub = B[ch.upper], Lb = B[ch.lower], E = B[ch.end];
+      const r0 = Ub.rz, r1 = Lb.rz;
+      // the solver knows rigid lengths; the press of a leaning limb shortens them, so aim again at what was missed
+      const aim = [...tgt];
+      let s;
+      for (let i = 0; i < 4; i++) {
+        s = solveInPlane(sk, ch, aim, lim);
+        Ub.rz = s.upper; Lb.rz = s.lower; Ub.tz = Lb.tz = s.tz;
+        sk.update();
+        const p = xform(E.p.world, E.pivot);
+        for (const k of [0, 1]) aim[k] += tgt[k] - p[k];
+        errs[name] = +Math.hypot(tgt[0] - p[0], tgt[1] - p[1]).toFixed(3);
+      }
+      Ub.rz = lerp(r0, s.upper, w); Lb.rz = lerp(r1, s.lower, w); Ub.tz = Lb.tz = s.tz * w;
       sk.update();
-      errs[name] = +V.len(V.sub(xform(B[ch.end].p.world, B[ch.end].pivot), goal)).toFixed(3);
     }
     for (const id in A.plant) {
       const p = A.plant[id], w = ramp(p.w, u);
-      if (w <= 1e-4) continue;
-      const o = orient(B[id], rotXZ(p.rot[0], p.rot[1]), lim[id] || {});
-      B[id].rx = lerp(B[id].rx, o[0], w); B[id].ry = lerp(B[id].ry, o[1], w); B[id].rz = lerp(B[id].rz, o[2], w);
+      if (w > 1e-4) B[id].rz = lerp(B[id].rz, level(B[id], p.rz, lim[id]), w);
     }
     sk.update();
     this.debug = { u: +u.toFixed(2), phase: 'rise', errs };
@@ -349,7 +335,7 @@ export class Climb extends Giant {
   handover() {
     this.phase = 'out'; this.mode = 'out';
     const o = this.out;
-    this.R.x.set([0, 0, 0, 0, o.ty, o.tz, 1]); this.R.v.fill(0);
+    this.R.x.set([0, 0, 0, 0, o.ty, 0, 1]); this.R.v.fill(0);
     for (const b of this.skel.bones) {
       const s = this.s[b.id]; if (!s || b.id === 'root') continue;
       s.x.set([b.rx, b.ry, b.rz, 0, 0, 0]); s.v.fill(0);

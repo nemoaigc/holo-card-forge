@@ -132,8 +132,12 @@
     "lift": 0.03,
     "reach": 320,
     "bones": ["l_arm", "l_fore", "l_fist"],
-    "rough": 0.4
-   },
+    "rough": 0.4,
+    "segments": [
+     {"bone": "l_fist", "poly": [[160, 950], [178, 900], [212, 872], [225, 848], [276, 850], [290, 872], [400, 862], [400, 1080], [140, 1080]]},
+     {"bone": "l_arm", "poly": [[20, 290], [330, 290], [330, 570], [240, 588], [200, 615], [150, 632], [100, 615], [80, 575], [74, 545], [42, 485], [20, 470]]},
+     {"bone": "l_fore", "poly": [[-70, 420], [-25, 420], [68, 552], [100, 545], [150, 530], [190, 545], [206, 580], [206, 606], [290, 615], [290, 870], [268, 884], [240, 900], [214, 910], [190, 930], [166, 952], [100, 965], [-80, 760]]}
+    ]},
    {
     "id": "arm_r",
     "parent": "torso",
@@ -142,8 +146,12 @@
     "lift": 0.03,
     "reach": 320,
     "bones": ["r_arm", "r_fore", "r_fist"],
-    "rough": 0.4
-   },
+    "rough": 0.4,
+    "segments": [
+     {"bone": "r_fist", "poly": [[840, 888], [868, 880], [893, 866], [900, 846], [985, 846], [994, 866], [1018, 878], [1040, 885], [1040, 1030], [820, 1030]]},
+     {"bone": "r_arm", "poly": [[770, 280], [1030, 280], [1030, 420], [1006, 440], [1006, 470], [994, 508], [975, 560], [950, 600], [905, 620], [865, 602], [845, 560], [770, 540]]},
+     {"bone": "r_fore", "poly": [[1030, 375], [1100, 375], [1110, 600], [1030, 880], [1022, 896], [945, 902], [905, 896], [855, 892], [790, 660], [790, 560], [850, 560], [862, 545], [900, 530], [945, 540], [970, 535], [1003, 511]]}
+    ]},
    {
     "id": "head",
     "parent": "torso",
@@ -335,35 +343,34 @@
   },
   "print_ring": true,
   "climb": {
-   "_note": "?mode=climb (viewer/pixi3d/src/climb.js): the card lies flat and he rises out of the window as out of a hole. plane_y: card y of his body plane (in the hole, behind the front lip); start_depth: how deep the upright box starts; shaft_depth: the hole's depth; tilt: degrees the card tips back. fields / erase: the torso and arm layers weigh by their own fields so an arm can swing far out from under its pad. limits: IK joint limits (rad).",
+   "_note": "?mode=climb (viewer/pixi3d/src/climb.js): the card lies flat and he rises out of the window as out of a hole. plane_y: card y of his body plane (in the hole, behind the front lip); start_depth: how deep the upright box starts; shaft_depth: the hole's depth; tilt: degrees the card tips back. fields: the torso weighs by its own field so an arm can swing far out from under its pad. limits: IK joint limits (rad).",
+   "fit_ar": 0.82,
    "tilt": 76,
    "plane_y": -0.12,
    "start_depth": 1.5,
    "shaft_depth": 3.8,
    "stand_forward": 0.82,
    "fields": {
-    "torso": {"drop": ["l_arm", "r_arm", "l_fore", "r_fore", "l_fist", "r_fist"]},
-    "arm_l": {"default": "l_arm", "default_blend": 30, "keep": ["l_fist", "l_fore"]},
-    "arm_r": {"default": "r_arm", "default_blend": 30, "keep": ["r_fist", "r_fore"]}
+    "torso": {"as": {"l_arm": "chest", "r_arm": "chest"}, "drop": ["l_fore", "r_fore", "l_fist", "r_fist"]}
    },
-   "erase": {"torso": ["l_fore", "l_fist", "r_fore", "r_fist"]},
    "rim": [[-40, 200], [-40, 700], [1010, 200], [1010, 700], [200, 975], [480, 975], [760, 975], [480, -78]],
    "limits": {
-    "l_arm": {"rx": [-0.6, 0.6], "ry": [-0.45, 0.45], "rz": [-2.7, 0.5]},
-    "r_arm": {"rx": [-0.6, 0.6], "ry": [-0.45, 0.45], "rz": [-0.5, 2.7]},
-    "l_fore": {"rx": [-0.6, 0.6], "ry": [-0.4, 0.4], "rz": [-2.3, 2.3]},
-    "r_fore": {"rx": [-0.6, 0.6], "ry": [-0.4, 0.4], "rz": [-2.3, 2.3]},
-    "l_fist": {"rx": [-0.5, 0.5], "ry": [-0.4, 0.4], "rz": [-1.1, 1.1]},
-    "r_fist": {"rx": [-0.5, 0.5], "ry": [-0.4, 0.4], "rz": [-1.1, 1.1]},
-    "l_thigh": {"rx": [-2.1, 0.6], "ry": [-0.3, 0.3], "rz": [-0.4, 0.4]},
-    "r_thigh": {"rx": [-2.1, 0.6], "ry": [-0.3, 0.3], "rz": [-0.4, 0.4]},
-    "l_shin": {"rx": [-0.3, 2.3], "ry": [-0.2, 0.2], "rz": [-0.3, 0.3]},
-    "r_shin": {"rx": [-0.3, 2.3], "ry": [-0.2, 0.2], "rz": [-0.3, 0.3]},
-    "l_foot": {"rx": [-1.0, 0.8], "ry": [-0.2, 0.2], "rz": [-0.3, 0.3]},
-    "r_foot": {"rx": [-1.0, 0.8], "ry": [-0.2, 0.2], "rz": [-0.3, 0.3]}
+    "l_arm": {"rz": [-2.7, 0.5]},
+    "r_arm": {"rz": [-0.5, 2.7]},
+    "l_fore": {"rz": [-2.3, 2.3]},
+    "r_fore": {"rz": [-2.3, 2.3]},
+    "l_fist": {"rz": [-0.6, 0.6]},
+    "r_fist": {"rz": [-0.6, 0.6]},
+    "l_thigh": {"rz": [-1.0, 0.3]},
+    "r_thigh": {"rz": [-0.3, 1.0]},
+    "l_shin": {"rz": [-0.3, 1.4]},
+    "r_shin": {"rz": [-1.4, 0.3]},
+    "l_foot": {"rz": [-0.6, 0.6]},
+    "r_foot": {"rz": [-0.6, 0.6]}
    }
   },
   "window_walls": "background",
+  "erase": {"torso": ["l_fore", "l_fist", "r_fore", "r_fist"]},
   "summon_overlays": true,
   "summon_fade": [0.15, 0.55]
  }
