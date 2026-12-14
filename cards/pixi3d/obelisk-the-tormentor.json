@@ -336,6 +336,7 @@
   "print_ring": true,
   "climb": {
    "_note": "?mode=climb (viewer/pixi3d/src/climb.js): the card lies flat and he rises out of the window as out of a hole. plane_y: card y of his body plane (in the hole, behind the front lip); start_depth: how deep the upright box starts; shaft_depth: the hole's depth; tilt: degrees the card tips back. fields / erase: the torso and arm layers weigh by their own fields so an arm can swing far out from under its pad. limits: IK joint limits (rad).",
+   "fit_ar": 0.82,
    "tilt": 76,
    "plane_y": -0.12,
    "start_depth": 1.5,

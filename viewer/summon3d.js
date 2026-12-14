@@ -4,6 +4,14 @@
 // others cost one small shared request and no 404s.
 const has = new Map();   // slug → Promise<{ mode } | null>
 let index = null;
+function seen(slug, set) {
+  const k = 'hcf-s3d-seen';
+  try {
+    const s = new Set(JSON.parse(localStorage.getItem(k) || '[]'));
+    if (!set) return s.has(slug);
+    s.add(slug); localStorage.setItem(k, JSON.stringify([...s]));
+  } catch { return true; }
+}
 
 function probe(card) {
   if (card.static || !card.theme?.base?.includes('/jobs/')) return Promise.resolve(null);
@@ -30,9 +38,12 @@ export function createSummon3d({ button, overlay, back, replay, wait, onChange }
   async function show(c) {
     card = c;
     if (frame) { pushed = false; close(); }
-    button.hidden = true;
+    button.hidden = true; button.classList.remove('hello');
     const ok = await probe(c);
-    if (card === c) button.hidden = !ok;
+    if (card !== c) return;
+    button.hidden = !ok;
+    // the first time a card can summon, one sweep of light over the button; never again
+    if (ok && !seen(c.slug)) { void button.offsetWidth; button.classList.add('hello'); seen(c.slug, true); }
   }
 
   async function open() {
@@ -71,5 +82,6 @@ export function createSummon3d({ button, overlay, back, replay, wait, onChange }
   button.addEventListener('click', open);
   back.addEventListener('click', leave);
   replay.addEventListener('click', () => frame?.contentWindow.postMessage({ hcf: 'replay' }, location.origin));
-  return { show, isOpen };
+  const available = () => !button.hidden;
+  return { show, isOpen, open, available };
 }

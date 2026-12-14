@@ -343,8 +343,15 @@ stage.addEventListener('pointermove', e => {
   target.x = clamp(drag.tx - dy*.18, -MAX, MAX);
 });
 const onCard = e => { const r = card3d.getBoundingClientRect(); return e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom; };
+// a card that can summon: a single tap still flips (after a short wait), a double tap summons
+let tapWait = 0;
+const tapCard = () => {
+  if (!summon3d.available()) return doFlip();
+  if (tapWait) { clearTimeout(tapWait); tapWait = 0; summon3d.open(); return; }
+  tapWait = setTimeout(() => { tapWait = 0; doFlip(); }, 280);
+};
 const endDrag = e => {
-  if (drag && !drag.moved && e.type === 'pointerup' && onCard(e)) doFlip();
+  if (drag && !drag.moved && e.type === 'pointerup' && onCard(e)) tapCard();
   drag = null; lastInput = performance.now();
 };
 stage.addEventListener('pointerup', endDrag);

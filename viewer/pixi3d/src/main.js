@@ -97,8 +97,9 @@ async function main() {
   app.stage.addChild(view);
   const particles = new Particles(app.stage, dpr);
   const cam = view.camera;
-  // a portrait screen keeps the card's width in view: the vertical field of view opens up below aspect FIT_AR
-  const FIT_AR = .9;
+  // a screen narrower than the scene keeps its width in view: below aspect FIT_AR (per card, viewer.fit_ar, or
+  // viewer.climb.fit_ar for the climb; ?fitar= to tune) the vertical field of view opens up
+  const FIT_AR = Number(Q.get('fitar')) || (MODE === 'climb' && V.climb ? V.climb.fit_ar : V.fit_ar) || .9;
   const fit = f => { const a = stage.clientWidth / Math.max(1, stage.clientHeight); return a >= FIT_AR ? f : 2 * Math.atan(Math.tan(f * DEG / 2) * FIT_AR / a) / DEG; };
   cam.fov = fit(28);
   cam.position.set(0, 0, CAM_Z);
